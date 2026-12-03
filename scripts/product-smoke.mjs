@@ -44,18 +44,33 @@ async function pick(page, label, value) {
 }
 
 async function inspect(page, name, axe = true) {
-  await page.evaluate(() => document.fonts.ready);
-  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name + " has horizontal overflow");
-  if (axe) {
-    const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
-    assert.deepEqual(report.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(node => ({ target: node.target, summary: node.failureSummary })) })), [], name);
+  const original = page.viewportSize();
+  const baseline = [[original.width, original.height]];
+  const sizes = process.env.CLOSE_BOOK_VISUAL_MATRIX === "1"
+    ? [...baseline, [1440, 900], [820, 900], [375, 812], [1280, 600], [375, 600], [390, 844]]
+    : baseline;
+  for (const dimensions of new Map(sizes.map(size => [size.join("x"), size])).values()) {
+    const [width, height] = dimensions;
+    const label = sizes.length === 1 ? name : name + "-" + dimensions.join("x");
+    await page.setViewportSize({ width, height });
+    await page.evaluate(async () => {
+      await document.fonts.ready;
+      await Promise.all(document.getAnimations().filter(animation => Number.isFinite(animation.effect?.getComputedTiming().endTime))
+        .map(animation => animation.finished.catch(() => undefined)));
+    });
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label + " has horizontal overflow");
+    if (axe) {
+      const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+      assert.deepEqual(report.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(node => ({ target: node.target, summary: node.failureSummary })) })), [], label);
+    }
+    if (evidenceDir) {
+      const path = evidenceDir + "/" + label + ".png";
+      await page.screenshot({ path, fullPage: true, animations: "disabled" });
+      screenshots.push(path);
+    }
   }
+  await page.setViewportSize(original);
   console.log("Checked", name);
-  if (evidenceDir) {
-    const path = evidenceDir + "/" + name + ".png";
-    await page.screenshot({ path, fullPage: true, animations: "disabled" });
-    screenshots.push(path);
-  }
 }
 
 async function mail(to, subject, from = 0) {
@@ -93,7 +108,7 @@ async function signup(page, email, inviteUrl = origin) {
 }
 
 async function openTask(page, title) {
-  await button(page, title).click();
+  await button(page, title).press("Enter");
   await heading(page, title).waitFor();
 }
 
@@ -222,7 +237,7 @@ try {
   await preparer.goto(link.url);
   await heading(preparer, title).waitFor();
   await inspect(preparer, "04-preparer-mobile");
-  await button(preparer, "Report blocker").click();
+  await button(preparer, "Report blocker").press("Enter");
   await preparer.getByLabel("Blocker", { exact: true }).fill("Waiting on the final cash statement.");
   await button(preparer, "Save blocker").click();
   await preparer.getByText("Waiting on the final cash statement.", { exact: true }).first().waitFor();
@@ -266,7 +281,7 @@ try {
   await button(preparer, "Submit for review").click();
   await preparer.getByText("In review", { exact: true }).waitFor();
   await reviewer.reload();
-  await button(reviewer, "Sign off").click();
+  await button(reviewer, "Sign off").press("Enter");
   await button(reviewer, "Confirm sign-off").click();
   await reviewer.getByText("Signed off by Nora Reed", { exact: false }).waitFor();
   await inspect(reviewer, "06-signed-off");
@@ -328,6 +343,42 @@ try {
   const newToken = await providers.tokenFor(recipient.controller, replacement);
   await checkAPI("periods/" + second, newToken, 200);
   assert.deepEqual(new Set(providers.accountRequests.map(item => item.purpose)), new Set(["verify", "reset"]));
+  const exclusive = "Close Q4 <Cash & Accrual> Écoute 東京";
+  const added = await (await checkAPI("periods/" + second + "/tasks", newToken, 201, {
+    title: exclusive, description: "A private work note.", due: tomorrow, area: "Cash",
+    owner: history.owner_id, reviewer: history.reviewer_id,
+  })).json();
+  const messageStart = providers.messages.length;
+  assert.equal((await providers.tick()).status, 200);
+  const unicode = await mail(recipient.preparer, /Close Q4/, messageStart);
+  assert.ok(unicode.text.includes(exclusive));
+  assert.ok(unicode.html.includes("&lt;Cash &amp; Accrual&gt;"));
+  assert.ok(!unicode.html.includes("A private work note."));
+  assert.equal(new URL(unicode.url).searchParams.get("task"), added.id);
+
+  const mailPage = await browser.newPage();
+  await mailPage.route("**/*", route => route.request().resourceType() === "image" ? route.abort() : route.continue());
+  const representative = [
+    ["verification", await mail(recipient.controller, /^Verify/)],
+    ["recovery", reset],
+    ["invitation", await mail(recipient.preparer, /^Join/)],
+    ["reminder", unicode],
+  ];
+  for (const [kind, message] of representative) {
+    for (const width of [640, 375]) {
+      await mailPage.setViewportSize({ width, height: 740 });
+      await mailPage.setContent(message.html);
+      const action = mailPage.getByRole("link");
+      assert.equal(await action.getAttribute("href"), message.url);
+      const box = await action.boundingBox();
+      assert.ok(box && box.width >= 44 && box.height >= 44);
+      await mailPage.keyboard.press("Tab");
+      assert.ok(await action.evaluate(link => document.activeElement === link));
+      assert.ok(await mailPage.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1));
+      if (evidenceDir) await mailPage.screenshot({ path: evidenceDir + "/mail-" + kind + "-" + width + ".png" });
+    }
+  }
+  await mailPage.close();
   assert.deepEqual(pageErrors, []);
   console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
   console.log("Screenshots:", screenshots.length);

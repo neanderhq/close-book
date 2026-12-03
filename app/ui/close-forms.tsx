@@ -47,7 +47,7 @@ export function ActionDialog({ title, description, action, trigger, dismiss, sub
   }
 
   return <Dialog open onOpenChange={value => { if (!value && !pending) dismiss(); }}>
-    <DialogContent className="close-dialog max-h-[calc(100svh-2rem)] overflow-y-auto" onCloseAutoFocus={event => {
+    <DialogContent showCloseButton={false} className="close-dialog max-h-[calc(100svh-2rem)] overflow-y-auto" onCloseAutoFocus={event => {
       event.preventDefault();
       const target = trigger?.isConnected && !trigger.matches(":disabled") ? trigger : document.querySelector<HTMLElement>("main h1");
       target?.focus();

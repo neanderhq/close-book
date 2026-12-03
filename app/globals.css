@@ -182,9 +182,13 @@
     min-block-size: 44px;
   }
 
-  .close-workspace nav[aria-label="Workspace navigation"] button {
+  .close-workspace :is(nav[aria-label="Workspace navigation"] button, button[aria-label="Collapse sidebar"], button[aria-label="Expand sidebar"]) {
     min-block-size: 44px;
     min-inline-size: 44px;
+  }
+
+  .close-workspace aside[aria-label="Workspace sidebar"] {
+    padding-inline: 2px;
   }
 
   .close-dialog fieldset > div {
