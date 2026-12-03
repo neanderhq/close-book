@@ -1,0 +1,141 @@
+{
+  "schema_version": 2,
+  "id": "linear",
+  "version": "2.0.0",
+  "name": "Linear-inspired workflow framework",
+  "status": "reference-pilot",
+  "adapter": "react",
+  "application_contract": {
+    "required_imports": [
+      "LinearFramework"
+    ],
+    "one_of_imports": [
+      "LinearFramework"
+    ],
+    "one_of_shell_tags": [
+      "LinearFramework"
+    ],
+    "one_of_screen_tags": [
+      "LinearFramework"
+    ],
+    "required_layout_import": "LinearFramework",
+    "required_layout_tag": "LinearFramework",
+    "root_class": ""
+  },
+  "purpose": "Reusable compact workspace UI for project, issue, and workflow products; customer scope controls which surfaces appear.",
+  "select_for": [
+    "Linear-inspired project or issue workspace",
+    "Issue tracking products with grouped work lists and project detail",
+    "Project workflow products asking for compact sidebar, quiet list rows, and properties rail"
+  ],
+  "avoid_for": [
+    "Generic task lists without project or issue workflow",
+    "CRM, scheduling, commerce, or support products with another primary workflow",
+    "Products retaining an established design system"
+  ],
+  "resources": {
+    "tokens": "tokens.json",
+    "skill": "SKILL.md",
+    "patterns": [
+      "patterns/navigation.md",
+      "patterns/layouts.md",
+      "patterns/interactions.md",
+      "patterns/states.md"
+    ],
+    "react_entry": "components/react/PreviewShadcn.tsx",
+    "react_styles": "components/react/pack.css",
+    "react_token_styles": "components/react/tokens.css",
+    "react_readme": "components/react/README.md",
+    "routing_evals": "evals/routing.json",
+    "ui_evals": "evals/scenarios.json",
+    "fidelity_audit": "evals/fidelity.md",
+    "quality_evidence": "evals/quality.json",
+    "build_brief": "plan/brief.json",
+    "component_inventory": "plan/components.json",
+    "handoff": "HANDOFF.md",
+    "build_checklist": "CHECKLIST.md",
+    "generation_evals": "evals/generation.json",
+    "foundation_contract": "foundation.json",
+    "react_blocks": [
+      "components/react/LinearControls.tsx",
+      "components/react/LinearBlocks.tsx",
+      "components/react/LinearEditor.tsx",
+      "components/react/LinearIssueWorkbench.tsx",
+      "components/react/LinearFramework.tsx"
+    ],
+    "application_blocks": [
+      "components/react/LinearControls.tsx",
+      "components/react/LinearBlocks.tsx",
+      "components/react/LinearEditor.tsx",
+      "components/react/LinearIssueWorkbench.tsx",
+      "components/react/LinearFramework.tsx",
+      "components/react/tokens.css",
+      "components/react/pack.css"
+    ]
+  },
+  "preview_screens": [
+    {
+      "id": "projects",
+      "label": "Projects list",
+      "theme": "light",
+      "variant": "catalog fixture",
+      "reference": "projects.png"
+    },
+    {
+      "id": "editor",
+      "label": "New project editor",
+      "theme": "light",
+      "variant": "catalog fixture",
+      "reference": "editor.png"
+    },
+    {
+      "id": "overview",
+      "label": "Project overview",
+      "theme": "light",
+      "variant": "catalog fixture",
+      "reference": "overview.png"
+    },
+    {
+      "id": "issues",
+      "label": "Grouped issues",
+      "theme": "light",
+      "variant": "catalog fixture",
+      "reference": "issues.png"
+    },
+    {
+      "id": "issue-board",
+      "label": "Issue board",
+      "theme": "light",
+      "variant": "catalog fixture; board behavior inferred from supplied issue-workbench direction",
+      "reference": "issues.png"
+    },
+    {
+      "id": "issue-detail",
+      "label": "Issue detail page",
+      "theme": "light",
+      "variant": "catalog fixture; wide issue page based on supplied 2026-10-28 reference; scaling and mobile behavior inferred",
+      "reference": "issues.png"
+    },
+    {
+      "id": "controls",
+      "label": "Shared controls",
+      "theme": "light",
+      "variant": "catalog fixture",
+      "reference": "controls.png"
+    }
+  ],
+  "sources": [
+    {
+      "url": "https://linear.app/",
+      "role": "Product identity only; visual measurements come from five customer-supplied 3020x1614 screenshots preserved in design-docs/public/pack-references/linear plus two later 548x196 and 498x562 workspace-header crops received 2026-10-26. Surrounding browser/desktop chrome is excluded. Website was not used for pixel claims.",
+      "observed_at": "2026-10-26"
+    }
+  ],
+  "reference_note": "Observed from five full customer screenshots and two later workspace-header crops on 2026-10-26: near-white canvas, gray sidebar without a promotional footer, compact marked workspace trigger, circular search and compose utilities, a white 12-16px-radius account menu, compact sans text, quiet rows, white rounded editors, anchored field menus, overview properties rail, grouped issues, compact toast, and restrained purple action. The editor and controls files are identical evidence. The requested framework contract fixes the sidebar at 220px. Responsive behavior, keyboard behavior, and unobserved content states are inferred. Browser, macOS, wallpaper, and bottom status chrome are not copied. No exact pixel parity or dark/mobile reference is claimed.",
+  "css_prefix": "linear",
+  "foundation": {
+    "id": "shadcn",
+    "version": "1.0.0"
+  },
+  "preview_runtime": "shadcn"
+}

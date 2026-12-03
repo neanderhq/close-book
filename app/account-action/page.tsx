@@ -1,0 +1,64 @@
+"use client";
+
+import Link from "next/link";
+import { useEffect, useState, type FormEvent } from "react";
+import { applyActionCode, confirmPasswordReset, verifyPasswordResetCode, type Auth } from "@firebase/auth";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { AccountCard, ErrorNotice } from "../ui/entry";
+import { loadAuth, publicError } from "../ui/identity";
+
+export default function AccountAction() {
+  const [reset, setReset] = useState<{ auth: Auth; code: string }>();
+  const [complete, setComplete] = useState("");
+  const [error, setError] = useState("");
+  const [pending, setPending] = useState(false);
+
+  useEffect(() => {
+    const fragment = new URLSearchParams(location.hash.slice(1));
+    const code = fragment.get("code");
+    const mode = fragment.get("mode");
+    if (!code || (mode !== "verify" && mode !== "reset")) {
+      queueMicrotask(() => setError("This account link is missing or invalid."));
+      return;
+    }
+    history.replaceState(null, "", location.pathname);
+    void loadAuth().then(async auth => {
+      if (!auth) throw new Error("Managed sign-in is unavailable.");
+      if (mode === "verify") {
+        await applyActionCode(auth, code);
+        setComplete("Email verified. Return to your original Close Book tab to continue.");
+      } else {
+        await verifyPasswordResetCode(auth, code);
+        setReset({ auth, code });
+      }
+    }).catch(cause => setError(publicError(cause)));
+  }, []);
+
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (!reset) return;
+    const password = String(new FormData(event.currentTarget).get("password"));
+    setPending(true);
+    setError("");
+    try {
+      await confirmPasswordReset(reset.auth, reset.code, password);
+      setReset(undefined);
+      setComplete("Password updated. You can sign in again.");
+    } catch (cause) { setError(publicError(cause)); }
+    finally { setPending(false); }
+  }
+
+  return <AccountCard title={reset ? "Choose a new password" : "Close Book account link"}
+    description={complete || (reset ? "Use a password with at least eight characters." : error ? "Request a new link from Close Book if needed." : "Checking your link…")}>
+    <div className="grid gap-4">
+      {error && <ErrorNotice message={error} />}
+      {reset && <form onSubmit={submit} className="grid gap-4">
+        <div className="grid gap-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required /></div>
+        <Button disabled={pending}>{pending ? "Saving…" : "Update password"}</Button>
+      </form>}
+      {(complete || error) && <Button asChild variant="outline"><Link href="/">Open Close Book</Link></Button>}
+    </div>
+  </AccountCard>;
+}

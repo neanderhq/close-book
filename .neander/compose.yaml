@@ -11,11 +11,44 @@ secrets:
   neander_environment:
     file: /run/neander/secrets/neander_environment
 x-neander:
+  contract_version: 2
+  managed_services:
+    web: [auth, email]
+  migration: nextjs-drizzle
   ingress:
     service: web
     port: 8080
     root_probe: /
-  environment: []
+  environment:
+    - service: web
+      name: DATABASE_URL
+      required: true
+      source: provisioned
+      provider: Neon
+    - service: web
+      name: NEANDER_AUTH_ACCOUNT_LINK_URL
+      required: true
+      source: provisioned
+      provider: IdentityPlatform
+    - service: web
+      name: CLOSE_BOOK_ORIGIN
+      required: true
+      source: provisioned
+      provider: Neander
+      binding: public_origin
+    - service: web
+      name: CLOSE_BOOK_RUNTIME_SECRET
+      required: true
+      source: generated
+      provider: null
+      generator: opaque-random
+    - service: web
+      name: CLOSE_BOOK_TEST_RECIPIENTS
+      required: false
+      source: user
+      provider: null
   probes:
     - path: /api/health
+      success_status_range: 2xx
+    - path: /api/ready
       success_status_range: 2xx
