@@ -56,7 +56,7 @@ export function ActionDialog({ title, description, action, trigger, dismiss, sub
       <form className="grid gap-4" onSubmit={save}>
         {error && <Alert role="alert" variant="destructive"><AlertDescription>{error}</AlertDescription></Alert>}
         {children}
-        <DialogFooter>
+        <DialogFooter className="flex-col sm:flex-row">
           <Button type="button" variant="outline" disabled={pending} onClick={dismiss}>Cancel</Button>
           <Button disabled={pending || blocked}>{pending ? "Saving…" : action}</Button>
         </DialogFooter>

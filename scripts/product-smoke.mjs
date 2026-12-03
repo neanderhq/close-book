@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
 import { mkdir } from "node:fs/promises";
-import { chromium } from "@playwright/test";
+import { chromium, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import pg from "pg";
 import { freePort, waitReady } from "./test-server.mjs";
@@ -18,6 +18,8 @@ const name = "close-book-smoke-" + randomUUID();
 const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
 let browser, postgres, child, pool;
 const screenshots = [];
+const phone = process.env.CLOSE_BOOK_ALL_PHONE === "1";
+const keyboard = process.env.CLOSE_BOOK_KEYBOARD === "1";
 const pageErrors = [];
 
 function docker(...args) { return execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
@@ -36,11 +38,23 @@ async function stopApp(processHandle) {
 
 function button(page, label) { return page.getByRole("button", { name: label, exact: true }); }
 function heading(page, label) { return page.getByRole("heading", { name: label, exact: true }); }
+async function activate(page, label) {
+  const control = button(page, label);
+  if (keyboard) await control.press("Enter");
+  else await control.click();
+}
 
 async function pick(page, label, value) {
   const selector = page.getByRole("combobox", { name: label, exact: true });
-  await selector.click();
-  await page.getByRole("option", { name: value, exact: true }).click();
+  const option = page.getByRole("option", { name: value, exact: true });
+  if (keyboard) {
+    await selector.press("ArrowDown");
+    await option.focus();
+    await option.press("Enter");
+  } else {
+    await selector.click();
+    await option.click();
+  }
 }
 
 async function inspect(page, name, axe = true) {
@@ -59,6 +73,19 @@ async function inspect(page, name, axe = true) {
         .map(animation => animation.finished.catch(() => undefined)));
     });
     assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), label + " has horizontal overflow");
+    const tracks = await page.locator('[data-slot="tabs-list"]').evaluateAll(elements => elements.every(element => {
+      const track = element.getBoundingClientRect();
+      return [...element.querySelectorAll('[role="tab"]')].every(tab => {
+        const edges = tab.getBoundingClientRect();
+        return edges.top >= track.top - 1 && edges.bottom <= track.bottom + 1;
+      });
+    }));
+    assert.ok(tracks, label + " has a tab outside its track");
+    const footerOrder = await page.locator('[data-slot="dialog-footer"]').evaluateAll(elements => elements.every(element => {
+      const buttons = [...element.querySelectorAll("button")].map(button => button.getBoundingClientRect());
+      return buttons.every((button, index) => index === 0 || button.top >= buttons[index - 1].top - 1);
+    }));
+    assert.ok(footerOrder, label + " reverses the visual dialog action order");
     if (axe) {
       const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
       assert.deepEqual(report.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(node => ({ target: node.target, summary: node.failureSummary })) })), [], label);
@@ -87,24 +114,24 @@ async function mail(to, subject, from = 0) {
 
 async function visit(context, width) {
   const page = await context.newPage();
-  if (width) await page.setViewportSize({ width, height: 780 });
+  if (width || phone) await page.setViewportSize({ width: width ?? 375, height: phone ? 812 : 780 });
   page.on("pageerror", error => pageErrors.push(error.message));
   return page;
 }
 
 async function signup(page, email, inviteUrl = origin) {
   await page.goto(inviteUrl);
-  await button(page, "Create an account").click();
+  await activate(page, "Create an account");
   await page.getByLabel("Email", { exact: true }).fill(email);
   await page.getByLabel("Password", { exact: true }).fill(password);
-  await button(page, "Create an account").click();
+  await activate(page, "Create an account");
   await page.getByRole("status").getByText(/Verification email requested/).waitFor();
   const link = await mail(email, /^Verify/);
   const redeem = await visit(page.context());
   await redeem.goto(link.url);
   await redeem.getByText(/Email verified/).waitFor();
   await redeem.close();
-  await button(page, "I verified my email").click();
+  await activate(page, "I verified my email");
 }
 
 async function openTask(page, title) {
@@ -156,19 +183,19 @@ try {
   await heading(controller, "Create your close workspace").waitFor();
   await controller.getByLabel("Your name", { exact: true }).fill("Maya Chen");
   await controller.getByLabel("Workspace name", { exact: true }).fill("Aster & Finch");
-  await button(controller, "Create workspace").click();
+  await activate(controller, "Create workspace");
   await heading(controller, "Start your first close").waitFor();
   await controller.reload();
   await heading(controller, "Start your first close").waitFor();
   await inspect(controller, "02-persisted-workspace-desktop");
-  await button(controller, "Team").click();
+  await activate(controller, "Team");
   await heading(controller, "Team").waitFor();
 
   async function invite(role, email, actorName, width) {
-    await button(controller, "Invite teammate").click();
+    await activate(controller, "Invite teammate");
     await controller.getByLabel("Email", { exact: true }).fill(email);
     if (role !== "Preparer") await pick(controller, "Role", role);
-    await button(controller, "Send invitation").click();
+    await activate(controller, "Send invitation");
     await controller.getByRole("dialog").waitFor({ state: "hidden" });
     await controller.getByText("Invitation submitted to the email service.").waitFor();
     const message = await mail(email, /^Join/);
@@ -176,7 +203,7 @@ try {
     await signup(invitePage, email, message.url);
     await heading(invitePage, "Join your close team").waitFor();
     await invitePage.getByLabel("Your name", { exact: true }).fill(actorName);
-    await button(invitePage, "Join workspace").click();
+    await activate(invitePage, "Join workspace");
     await heading(invitePage, "No close periods yet").waitFor();
     return invitePage;
   }
@@ -194,35 +221,36 @@ try {
     "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Other controller", workspace: "Juniper Ledger" }) })
     .then(result => assert.equal(result.status, 201));
 
-  await button(controller, "Enable reminders").click();
+  await activate(controller, "Enable reminders");
   await controller.getByText("Reminders enabled.").waitFor();
   assert.equal(providers.schedule.ScheduleExpression, "rate(5 minutes)");
   await checkAPI("jobs/tick", null, 401, {});
-  await button(controller, "Close periods").click();
-  await button(controller, "Start period").click();
+  await activate(controller, "Close periods");
+  await activate(controller, "Start period");
   await controller.getByLabel("Close month").fill("2026-11");
-  await button(controller, "Clear selection").click();
+  await activate(controller, "Clear selection");
   await controller.getByRole("checkbox", { name: "Confirm operating cash balances" }).check();
   await inspect(controller, "03-start-period-dialog");
   await controller.getByRole("dialog").getByRole("button", { name: "Start period", exact: true }).click();
   await heading(controller, "November 2026").waitFor();
   const uuid = new URL(controller.url()).searchParams.get("period");
   assert.ok(uuid);
-  await button(controller, "Close period").click();
+  await activate(controller, "Close period");
   assert.ok(await controller.getByRole("dialog").getByRole("button", { name: "Close period", exact: true }).isDisabled());
   await controller.keyboard.press("Escape");
-  assert.equal(await button(controller, "Close period").evaluate(el => el === document.activeElement), true, "Focus returns after closing the dialog");
+  await controller.getByRole("dialog").waitFor({ state: "hidden" });
+  await expect(button(controller, "Close period")).toBeFocused();
 
   const title = "Confirm operating cash balances";
   await openTask(controller, title);
   const task = new URL(controller.url()).searchParams.get("task");
   assert.ok(task);
-  await button(controller, "Assign task").click();
+  await activate(controller, "Assign task");
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
   await controller.getByLabel("Due date (UTC)").fill(tomorrow);
   await pick(controller, "Preparer", "Eli Santos");
   await pick(controller, "Reviewer", "Nora Reed");
-  await button(controller, "Save assignment").click();
+  await activate(controller, "Save assignment");
   await controller.getByRole("dialog").waitFor({ state: "hidden" });
   await controller.getByText("Eli Santos", { exact: true }).waitFor();
   const beforeReminders = providers.messages.length;
@@ -239,12 +267,12 @@ try {
   await inspect(preparer, "04-preparer-mobile");
   await button(preparer, "Report blocker").press("Enter");
   await preparer.getByLabel("Blocker", { exact: true }).fill("Waiting on the final cash statement.");
-  await button(preparer, "Save blocker").click();
+  await activate(preparer, "Save blocker");
   await preparer.getByText("Waiting on the final cash statement.", { exact: true }).first().waitFor();
   assert.ok(await button(preparer, "Submit for review").isDisabled());
-  await button(preparer, "Clear blocker").click();
+  await activate(preparer, "Clear blocker");
   await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support.csv", mimeType: "text/csv", buffer: storageBytes });
-  await button(preparer, "Upload evidence").click();
+  await activate(preparer, "Upload evidence");
   await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
 
   const taskPath = "tasks/" + task;
@@ -261,33 +289,33 @@ try {
   assert.match(bytes.headers.get("content-disposition"), /^attachment/);
   assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), storageBytes);
 
-  await button(preparer, "Submit for review").click();
+  await activate(preparer, "Submit for review");
   await preparer.getByText("In review", { exact: true }).waitFor();
   tick = await providers.tick();
   assert.deepEqual(await tick.json(), { accepted: 1, uncertain: 0 });
   const reviewLink = await mail(recipient.reviewer, /^Close Book reminder:/, beforeReminders);
   await reviewer.goto(reviewLink.url);
   await heading(reviewer, title).waitFor();
-  await button(reviewer, "Request changes").click();
+  await activate(reviewer, "Request changes");
   await reviewer.getByLabel("Review note").fill("Include the month-end total.");
   await inspect(reviewer, "05-review-dialog");
-  await button(reviewer, "Return to preparer").click();
+  await activate(reviewer, "Return to preparer");
   await reviewer.getByText("Changes requested", { exact: true }).first().waitFor();
   await preparer.reload();
   await preparer.getByText("Reviewer feedback", { exact: true }).waitFor();
   await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support revised.csv", mimeType: "text/csv", buffer: storageBytes });
-  await button(preparer, "Upload evidence").click();
+  await activate(preparer, "Upload evidence");
   await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
-  await button(preparer, "Submit for review").click();
+  await activate(preparer, "Submit for review");
   await preparer.getByText("In review", { exact: true }).waitFor();
   await reviewer.reload();
   await button(reviewer, "Sign off").press("Enter");
-  await button(reviewer, "Confirm sign-off").click();
+  await activate(reviewer, "Confirm sign-off");
   await reviewer.getByText("Signed off by Nora Reed", { exact: false }).waitFor();
   await inspect(reviewer, "06-signed-off");
 
   await controller.goto(origin + "/?period=" + uuid);
-  await button(controller, "Close period").click();
+  await activate(controller, "Close period");
   await controller.getByRole("dialog").getByRole("button", { name: "Close period", exact: true }).click();
   await controller.getByText("Period closed.", { exact: true }).waitFor();
   await controller.getByRole("tab", { name: "Activity", exact: true }).click();
@@ -300,7 +328,7 @@ try {
   assert.ok(history.signed_at && history.events.every(item => !Number.isNaN(Date.parse(item.happened_at))));
   assert.equal(history.events.find(item => item.action === "Changes requested").actor_name, "Nora Reed");
 
-  await button(controller, "Start period").click();
+  await activate(controller, "Start period");
   await controller.getByLabel("Close month").fill("2026-12");
   await pick(controller, "Checklist source", "November 2026");
   await controller.getByRole("dialog").getByRole("button", { name: "Start period", exact: true }).click();
@@ -328,9 +356,9 @@ try {
   await other.close();
 
   await button(controller, "Sign out").last().click();
-  await button(controller, "Forgot password?").click();
+  await activate(controller, "Forgot password?");
   await controller.getByLabel("Email", { exact: true }).fill(recipient.controller);
-  await button(controller, "Send reset link").click();
+  await activate(controller, "Send reset link");
   await controller.getByRole("status").getByText(/password reset email/).waitFor();
   const reset = await mail(recipient.controller, /^Reset/);
   const resetPage = await visit(controller.context());
@@ -338,7 +366,7 @@ try {
   await heading(resetPage, "Choose a new password").waitFor();
   const replacement = randomBytes(24).toString("base64url") + "Aa1!";
   await resetPage.getByLabel("New password").fill(replacement);
-  await button(resetPage, "Update password").click();
+  await activate(resetPage, "Update password");
   await resetPage.getByText(/Password updated/).waitFor();
   const newToken = await providers.tokenFor(recipient.controller, replacement);
   await checkAPI("periods/" + second, newToken, 200);

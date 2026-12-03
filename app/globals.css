@@ -191,6 +191,10 @@
     padding-inline: 2px;
   }
 
+  .close-workspace [data-slot="tabs-list"] {
+    min-block-size: 52px;
+  }
+
   .close-dialog fieldset > div {
     min-block-size: 44px;
   }
