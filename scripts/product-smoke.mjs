@@ -1,0 +1,340 @@
+import assert from "node:assert/strict";
+import { execFileSync, spawn } from "node:child_process";
+import { randomBytes, randomUUID } from "node:crypto";
+import { mkdir } from "node:fs/promises";
+import { chromium } from "@playwright/test";
+import { AxeBuilder } from "@axe-core/playwright";
+import pg from "pg";
+import { freePort, waitReady } from "./test-server.mjs";
+import { createCloseBookProviders } from "./support/close-book-providers.mjs";
+
+const appPort = await freePort();
+const origin = "http://127.0.0.1:" + appPort;
+const evidenceDir = process.env.CLOSE_BOOK_TEST_EVIDENCE;
+const recipient = Object.fromEntries(["controller", "preparer", "reviewer", "outsider", "other"].map(role => [role, role + "@example.test"]));
+const providers = await createCloseBookProviders({ origin, recipients: Object.values(recipient), seedSample: false });
+const password = randomBytes(24).toString("base64url") + "Aa1!";
+const name = "close-book-smoke-" + randomUUID();
+const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
+let browser, postgres, child, pool;
+const screenshots = [];
+const pageErrors = [];
+
+function docker(...args) { return execFileSync("docker", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim(); }
+
+async function runApp(env) {
+  const processHandle = spawn(process.execPath, [".next/standalone/server.js"], { env, stdio: ["ignore", "inherit", "inherit"] });
+  await waitReady(origin);
+  assert.equal((await fetch(origin + "/api/ready")).status, 200);
+  return processHandle;
+}
+
+async function stopApp(processHandle) {
+  if (!processHandle || processHandle.exitCode !== null) return;
+  await new Promise(resolve => { processHandle.once("exit", resolve); processHandle.kill("SIGTERM"); });
+}
+
+function button(page, label) { return page.getByRole("button", { name: label, exact: true }); }
+function heading(page, label) { return page.getByRole("heading", { name: label, exact: true }); }
+
+async function pick(page, label, value) {
+  const selector = page.getByRole("combobox", { name: label, exact: true });
+  await selector.click();
+  await page.getByRole("option", { name: value, exact: true }).click();
+}
+
+async function inspect(page, name, axe = true) {
+  await page.evaluate(() => document.fonts.ready);
+  assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth + 1), name + " has horizontal overflow");
+  if (axe) {
+    const report = await new AxeBuilder({ page }).withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"]).analyze();
+    assert.deepEqual(report.violations.map(({ id, nodes }) => ({ id, nodes: nodes.map(node => ({ target: node.target, summary: node.failureSummary })) })), [], name);
+  }
+  console.log("Checked", name);
+  if (evidenceDir) {
+    const path = evidenceDir + "/" + name + ".png";
+    await page.screenshot({ path, fullPage: true, animations: "disabled" });
+    screenshots.push(path);
+  }
+}
+
+async function mail(to, subject, from = 0) {
+  const row = providers.messages.slice(from).find(item => item.Destination.ToAddresses[0] === to && subject.test(item.Content.Simple.Subject.Data));
+  assert.ok(row, "Expected " + subject + " through the actual application sender");
+  const text = row.Content.Simple.Body.Text.Data;
+  const html = row.Content.Simple.Body.Html.Data;
+  const url = text.match(/http:\/\/127\.0\.0\.1:\d+\/[^\s]+/)?.[0];
+  assert.ok(url, "Plain text retains the action URL");
+  assert.ok(html.includes(url.replaceAll("&", "&amp;")), "HTML and text use the same action");
+  assert.equal(new URL(url).origin, origin);
+  return { text, html, url };
+}
+
+async function visit(context, width) {
+  const page = await context.newPage();
+  if (width) await page.setViewportSize({ width, height: 780 });
+  page.on("pageerror", error => pageErrors.push(error.message));
+  return page;
+}
+
+async function signup(page, email, inviteUrl = origin) {
+  await page.goto(inviteUrl);
+  await button(page, "Create an account").click();
+  await page.getByLabel("Email", { exact: true }).fill(email);
+  await page.getByLabel("Password", { exact: true }).fill(password);
+  await button(page, "Create an account").click();
+  await page.getByRole("status").getByText(/Verification email requested/).waitFor();
+  const link = await mail(email, /^Verify/);
+  const redeem = await visit(page.context());
+  await redeem.goto(link.url);
+  await redeem.getByText(/Email verified/).waitFor();
+  await redeem.close();
+  await button(page, "I verified my email").click();
+}
+
+async function openTask(page, title) {
+  await button(page, title).click();
+  await heading(page, title).waitFor();
+}
+
+async function checkAPI(path, token, expected, data) {
+  const response = await fetch(origin + "/api/close/" + path, { method: data ? "POST" : "GET",
+    headers: { ...(token ? { authorization: "Bearer " + token } : {}), "content-type": "application/json" }, body: data ? JSON.stringify(data) : undefined });
+  if (response.status !== expected) throw new Error(path + " expected " + expected + " got " + response.status + " " + await response.text());
+  return response;
+}
+
+async function waitDatabase(url) {
+  pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 800 });
+  for (let attempts = 0; attempts < 60; attempts++) {
+    try { await pool.query("select 1"); return; }
+    catch (error) {
+      if (attempts === 59) throw error;
+      await new Promise(resolve => setTimeout(resolve, 250));
+    }
+  }
+}
+
+try {
+  let database = process.env.NEANDER_TEMPLATE_TEST_DATABASE_URL;
+  if (!database) {
+    docker("run", "--detach", "--name", name, "-e", "POSTGRES_PASSWORD=close-local", "-p", "127.0.0.1::5432", "postgres:16-alpine");
+    postgres = name;
+    const port = docker("port", name, "5432/tcp").split(":").at(-1);
+    database = "postgresql://postgres:close-local@127.0.0.1:" + port + "/postgres";
+  }
+  await waitDatabase(database);
+  const env = { ...process.env, ...providers.environment, DATABASE_URL: database, HOSTNAME: "127.0.0.1",
+    PORT: String(appPort), CLOSE_BOOK_RUNTIME_SECRET: randomBytes(32).toString("base64url"),
+    CLOSE_BOOK_TEST_RECIPIENTS: Object.values(recipient).join(",") };
+  execFileSync(process.execPath, [".neander/migrate.mjs"], { env, stdio: "inherit" });
+  if (evidenceDir) await mkdir(evidenceDir, { recursive: true });
+  child = await runApp(env);
+  browser = await chromium.launch({ headless: true });
+  const contextOptions = evidenceDir && process.env.CLOSE_BOOK_RECORD_VIDEO === "1"
+    ? { recordVideo: { dir: evidenceDir + "/video", size: { width: 1280, height: 800 } } } : {};
+  const controller = await visit(await browser.newContext({ ...contextOptions, viewport: { width: 1440, height: 900 } }));
+  await controller.goto(origin);
+  await heading(controller, "Sign in").waitFor();
+  await inspect(controller, "01-sign-in-desktop");
+  await signup(controller, recipient.controller);
+  await heading(controller, "Create your close workspace").waitFor();
+  await controller.getByLabel("Your name", { exact: true }).fill("Maya Chen");
+  await controller.getByLabel("Workspace name", { exact: true }).fill("Aster & Finch");
+  await button(controller, "Create workspace").click();
+  await heading(controller, "Start your first close").waitFor();
+  await controller.reload();
+  await heading(controller, "Start your first close").waitFor();
+  await inspect(controller, "02-persisted-workspace-desktop");
+  await button(controller, "Team").click();
+  await heading(controller, "Team").waitFor();
+
+  async function invite(role, email, actorName, width) {
+    await button(controller, "Invite teammate").click();
+    await controller.getByLabel("Email", { exact: true }).fill(email);
+    if (role !== "Preparer") await pick(controller, "Role", role);
+    await button(controller, "Send invitation").click();
+    await controller.getByRole("dialog").waitFor({ state: "hidden" });
+    await controller.getByText("Invitation submitted to the email service.").waitFor();
+    const message = await mail(email, /^Join/);
+    const invitePage = await visit(await browser.newContext({ ...contextOptions, acceptDownloads: true }), width);
+    await signup(invitePage, email, message.url);
+    await heading(invitePage, "Join your close team").waitFor();
+    await invitePage.getByLabel("Your name", { exact: true }).fill(actorName);
+    await button(invitePage, "Join workspace").click();
+    await heading(invitePage, "No close periods yet").waitFor();
+    return invitePage;
+  }
+
+  const preparer = await invite("Preparer", recipient.preparer, "Eli Santos", 375);
+  const reviewer = await invite("Reviewer", recipient.reviewer, "Nora Reed");
+  const other = await invite("Preparer", recipient.other, "Iris Cole");
+  const outside = providers.createUser({ email: recipient.outsider, password });
+  const outsiderToken = await providers.tokenFor(outside.email, password);
+  const controllerToken = await providers.tokenFor(recipient.controller, password);
+  const preparerToken = await providers.tokenFor(recipient.preparer, password);
+  const reviewerToken = await providers.tokenFor(recipient.reviewer, password);
+  const otherToken = await providers.tokenFor(recipient.other, password);
+  await fetch(origin + "/api/session", { method: "POST", headers: { authorization: "Bearer " + outsiderToken,
+    "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Other controller", workspace: "Juniper Ledger" }) })
+    .then(result => assert.equal(result.status, 201));
+
+  await button(controller, "Enable reminders").click();
+  await controller.getByText("Reminders enabled.").waitFor();
+  assert.equal(providers.schedule.ScheduleExpression, "rate(5 minutes)");
+  await checkAPI("jobs/tick", null, 401, {});
+  await button(controller, "Close periods").click();
+  await button(controller, "Start period").click();
+  await controller.getByLabel("Close month").fill("2026-11");
+  await button(controller, "Clear selection").click();
+  await controller.getByRole("checkbox", { name: "Confirm operating cash balances" }).check();
+  await inspect(controller, "03-start-period-dialog");
+  await controller.getByRole("dialog").getByRole("button", { name: "Start period", exact: true }).click();
+  await heading(controller, "November 2026").waitFor();
+  const uuid = new URL(controller.url()).searchParams.get("period");
+  assert.ok(uuid);
+  await button(controller, "Close period").click();
+  assert.ok(await controller.getByRole("dialog").getByRole("button", { name: "Close period", exact: true }).isDisabled());
+  await controller.keyboard.press("Escape");
+  assert.equal(await button(controller, "Close period").evaluate(el => el === document.activeElement), true, "Focus returns after closing the dialog");
+
+  const title = "Confirm operating cash balances";
+  await openTask(controller, title);
+  const task = new URL(controller.url()).searchParams.get("task");
+  assert.ok(task);
+  await button(controller, "Assign task").click();
+  const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
+  await controller.getByLabel("Due date (UTC)").fill(tomorrow);
+  await pick(controller, "Preparer", "Eli Santos");
+  await pick(controller, "Reviewer", "Nora Reed");
+  await button(controller, "Save assignment").click();
+  await controller.getByRole("dialog").waitFor({ state: "hidden" });
+  await controller.getByText("Eli Santos", { exact: true }).waitFor();
+  const beforeReminders = providers.messages.length;
+  let tick = await providers.tick();
+  assert.equal(tick.status, 200);
+  assert.deepEqual(await tick.json(), { accepted: 1, uncertain: 0 });
+  tick = await providers.tick();
+  assert.deepEqual(await tick.json(), { accepted: 0, uncertain: 0 });
+  const link = await mail(recipient.preparer, /^Close Book reminder:/, beforeReminders);
+  assert.equal(new URL(link.url).searchParams.get("task"), task);
+
+  await preparer.goto(link.url);
+  await heading(preparer, title).waitFor();
+  await inspect(preparer, "04-preparer-mobile");
+  await button(preparer, "Report blocker").click();
+  await preparer.getByLabel("Blocker", { exact: true }).fill("Waiting on the final cash statement.");
+  await button(preparer, "Save blocker").click();
+  await preparer.getByText("Waiting on the final cash statement.", { exact: true }).first().waitFor();
+  assert.ok(await button(preparer, "Submit for review").isDisabled());
+  await button(preparer, "Clear blocker").click();
+  await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support.csv", mimeType: "text/csv", buffer: storageBytes });
+  await button(preparer, "Upload evidence").click();
+  await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
+
+  const taskPath = "tasks/" + task;
+  const persisted = await (await checkAPI(taskPath, preparerToken, 200)).json();
+  assert.equal(persisted.files.length, 1);
+  const evidencePath = taskPath + "/evidence/" + persisted.files[0].id;
+  await checkAPI(taskPath, outsiderToken, 404);
+  await checkAPI(taskPath, otherToken, 404);
+  await checkAPI(taskPath, controllerToken, 403, { action: "approve" });
+  await checkAPI(evidencePath, outsiderToken, 404);
+  await checkAPI(evidencePath, otherToken, 404);
+  await checkAPI(evidencePath, null, 401);
+  const bytes = await checkAPI(evidencePath, reviewerToken, 200);
+  assert.match(bytes.headers.get("content-disposition"), /^attachment/);
+  assert.deepEqual(Buffer.from(await bytes.arrayBuffer()), storageBytes);
+
+  await button(preparer, "Submit for review").click();
+  await preparer.getByText("In review", { exact: true }).waitFor();
+  tick = await providers.tick();
+  assert.deepEqual(await tick.json(), { accepted: 1, uncertain: 0 });
+  const reviewLink = await mail(recipient.reviewer, /^Close Book reminder:/, beforeReminders);
+  await reviewer.goto(reviewLink.url);
+  await heading(reviewer, title).waitFor();
+  await button(reviewer, "Request changes").click();
+  await reviewer.getByLabel("Review note").fill("Include the month-end total.");
+  await inspect(reviewer, "05-review-dialog");
+  await button(reviewer, "Return to preparer").click();
+  await reviewer.getByText("Changes requested", { exact: true }).first().waitFor();
+  await preparer.reload();
+  await preparer.getByText("Reviewer feedback", { exact: true }).waitFor();
+  await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support revised.csv", mimeType: "text/csv", buffer: storageBytes });
+  await button(preparer, "Upload evidence").click();
+  await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
+  await button(preparer, "Submit for review").click();
+  await preparer.getByText("In review", { exact: true }).waitFor();
+  await reviewer.reload();
+  await button(reviewer, "Sign off").click();
+  await button(reviewer, "Confirm sign-off").click();
+  await reviewer.getByText("Signed off by Nora Reed", { exact: false }).waitFor();
+  await inspect(reviewer, "06-signed-off");
+
+  await controller.goto(origin + "/?period=" + uuid);
+  await button(controller, "Close period").click();
+  await controller.getByRole("dialog").getByRole("button", { name: "Close period", exact: true }).click();
+  await controller.getByText("Period closed.", { exact: true }).waitFor();
+  await controller.getByRole("tab", { name: "Activity", exact: true }).click();
+  await heading(controller, "Period activity").waitFor();
+  await inspect(controller, "07-closed-period-activity");
+  assert.equal((await providers.tick()).status, 200);
+  assert.equal(providers.messages.length, beforeReminders + 2);
+  await checkAPI(taskPath, preparerToken, 409, { action: "blocker", note: "After close" });
+  const history = await (await checkAPI(taskPath, controllerToken, 200)).json();
+  assert.ok(history.signed_at && history.events.every(item => !Number.isNaN(Date.parse(item.happened_at))));
+  assert.equal(history.events.find(item => item.action === "Changes requested").actor_name, "Nora Reed");
+
+  await button(controller, "Start period").click();
+  await controller.getByLabel("Close month").fill("2026-12");
+  await pick(controller, "Checklist source", "November 2026");
+  await controller.getByRole("dialog").getByRole("button", { name: "Start period", exact: true }).click();
+  await heading(controller, "December 2026").waitFor();
+  const second = new URL(controller.url()).searchParams.get("period");
+  const secondTasks = await (await checkAPI("periods/" + second, controllerToken, 200)).json();
+  assert.equal(secondTasks.tasks.length, 1);
+  const copied = await (await checkAPI("tasks/" + secondTasks.tasks[0].id, controllerToken, 200)).json();
+  assert.equal(copied.status, "open");
+  assert.equal(copied.owner_id, history.owner_id);
+  assert.equal(copied.reviewer_id, history.reviewer_id);
+  assert.equal(copied.blocker, null);
+  assert.equal(copied.signed_at, null);
+  assert.deepEqual(copied.files, []);
+  assert.deepEqual(copied.events, []);
+  assert.notEqual(copied.id, task);
+  await inspect(controller, "08-roll-forward");
+
+  await stopApp(child);
+  child = await runApp(env);
+  await controller.reload();
+  await heading(controller, "December 2026").waitFor();
+  const download = await checkAPI(evidencePath, reviewerToken, 200);
+  assert.deepEqual(Buffer.from(await download.arrayBuffer()), storageBytes);
+  await other.close();
+
+  await button(controller, "Sign out").last().click();
+  await button(controller, "Forgot password?").click();
+  await controller.getByLabel("Email", { exact: true }).fill(recipient.controller);
+  await button(controller, "Send reset link").click();
+  await controller.getByRole("status").getByText(/password reset email/).waitFor();
+  const reset = await mail(recipient.controller, /^Reset/);
+  const resetPage = await visit(controller.context());
+  await resetPage.goto(reset.url);
+  await heading(resetPage, "Choose a new password").waitFor();
+  const replacement = randomBytes(24).toString("base64url") + "Aa1!";
+  await resetPage.getByLabel("New password").fill(replacement);
+  await button(resetPage, "Update password").click();
+  await resetPage.getByText(/Password updated/).waitFor();
+  const newToken = await providers.tokenFor(recipient.controller, replacement);
+  await checkAPI("periods/" + second, newToken, 200);
+  assert.deepEqual(new Set(providers.accountRequests.map(item => item.purpose)), new Set(["verify", "reset"]));
+  assert.deepEqual(pageErrors, []);
+  console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
+  console.log("Screenshots:", screenshots.length);
+} finally {
+  await browser?.close();
+  await stopApp(child);
+  await pool?.end();
+  await providers.close();
+  if (postgres) docker("rm", "--force", postgres);
+}

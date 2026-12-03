@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { applyActionCode, confirmPasswordReset, verifyPasswordResetCode, type Auth } from "@firebase/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,7 +15,11 @@ export default function AccountAction() {
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
+  const started = useRef(false);
+
   useEffect(() => {
+    if (started.current) return;
+    started.current = true;
     const fragment = new URLSearchParams(location.hash.slice(1));
     const code = fragment.get("code");
     const mode = fragment.get("mode");

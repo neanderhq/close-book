@@ -16,7 +16,9 @@
     "test:policy": "python3 -m unittest discover -s tests -p \"test_*.py\"",
     "verify": "pnpm check && pnpm lint && pnpm test && pnpm test:policy && pnpm build",
     "test:production": "node scripts/verify-production.mjs",
-    "migrate": "node .neander/migrate.mjs"
+    "migrate": "node .neander/migrate.mjs",
+    "test:product": "node scripts/product-smoke.mjs",
+    "seed": "node scripts/seed.mjs"
   },
   "dependencies": {
     "@aws-sdk/client-scheduler": "3.1182.0",

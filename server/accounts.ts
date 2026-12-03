@@ -26,17 +26,18 @@ export async function accountMail(purpose: "verify" | "reset", recipient: string
   if (!allowedRecipient(recipient)) return;
   const key = createHmac("sha256", secret("account-email")).update(purpose + ":" + recipient).digest("hex");
   const admitted = await transaction(async client => {
-    const limited = await one(client, `insert into mail_rate_limits(rate_key) values ($1)
-      on conflict(rate_key) do update set requested_at=now()
-      where mail_rate_limits.requested_at<now()-interval '2 minutes' returning rate_key`, [key]);
-    if (!limited) return false;
     const total = await one(client, `insert into mail_rate_limits(rate_key) values ('account-email-budget')
       on conflict(rate_key) do update set
         requested_at=case when mail_rate_limits.requested_at<=now()-interval '1 minute' then now() else mail_rate_limits.requested_at end,
         attempts=case when mail_rate_limits.requested_at<=now()-interval '1 minute' then 1 else mail_rate_limits.attempts+1 end
       where mail_rate_limits.attempts<30 or mail_rate_limits.requested_at<=now()-interval '1 minute'
       returning rate_key`);
-    return Boolean(total);
+    if (!total) return false;
+    const limited = await one(client, `insert into mail_rate_limits(rate_key) values ($1)
+      on conflict(rate_key) do update set requested_at=now()
+      where mail_rate_limits.requested_at<now()-interval '2 minutes' returning rate_key`, [key]);
+    await client.query("delete from mail_rate_limits where rate_key<>'account-email-budget' and requested_at<now()-interval '2 days'");
+    return Boolean(limited);
   });
   if (!admitted) return;
   const code = await managedAccountCode(purpose, recipient);

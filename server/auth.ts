@@ -12,8 +12,10 @@ export function authConfig() {
   const { NEANDER_AUTH_PROJECT_ID: projectId, NEANDER_AUTH_TENANT_ID: tenantId,
     NEANDER_AUTH_API_KEY: apiKey, NEANDER_AUTH_DOMAIN: authDomain } = process.env;
   if (!projectId || !tenantId || !apiKey || !authDomain) return null;
-  const fixture = process.env.FIREBASE_AUTH_EMULATOR_HOST &&
-    /^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.CLOSE_BOOK_ORIGIN ?? "");
+  const fixture = process.env.FIREBASE_AUTH_EMULATOR_HOST;
+  if (fixture && !/^http:\/\/(?:127\.0\.0\.1|localhost):\d+$/.test(process.env.CLOSE_BOOK_ORIGIN ?? "")) {
+    throw new Error("Identity emulator is only permitted at a local fixture origin");
+  }
   return { projectId, tenantId, apiKey, authDomain, emulatorUrl: fixture ? process.env.CLOSE_BOOK_LOCAL_AUTH_URL : undefined };
 }
 

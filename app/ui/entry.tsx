@@ -16,7 +16,7 @@ type Session = { user: Actor; member: Member | null };
 type Mode = "signin" | "signup" | "reset";
 
 export function AccountCard({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
-  return <main className="mx-auto flex min-h-svh w-full max-w-lg flex-col justify-center gap-6 px-4 py-8 sm:px-8">
+  return <main className="close-account mx-auto flex min-h-svh w-full max-w-lg flex-col justify-center gap-6 px-4 py-8 sm:px-8">
     <div className="flex items-center gap-2 font-semibold tracking-tight"><BookOpenCheck className="size-5" aria-hidden="true" /> Close Book</div>
     <Card>
       <CardHeader>

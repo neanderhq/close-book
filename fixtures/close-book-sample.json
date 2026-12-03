@@ -1,0 +1,40 @@
+{
+  "workspace": {
+    "id": "e6495b8a-9142-4e0a-a217-cbe6c1eb5333",
+    "name": "Aster & Finch"
+  },
+  "people": [
+    { "uid": "close-book-demo-maya", "name": "Maya Chen", "email": "maya.chen@example.test", "role": "controller" },
+    { "uid": "close-book-demo-eli", "name": "Eli Santos", "email": "eli.santos@example.test", "role": "preparer" },
+    { "uid": "close-book-demo-nora", "name": "Nora Reed", "email": "nora.reed@example.test", "role": "reviewer" }
+  ],
+  "periods": [
+    {
+      "id": "5c3df831-44cf-44a1-ab62-4733d79d0a59",
+      "month": "2026-10-01",
+      "createdAt": "2026-11-01T10:30:00Z",
+      "closedAt": "2026-11-05T16:40:00Z",
+      "tasks": [
+        { "title": "Confirm operating cash balances", "area": "Cash", "due": "2026-11-02", "description": "Compare cash balances to the month-end statements.", "status": "signed_off", "signedAt": "2026-11-02T15:20:00Z" },
+        { "title": "Review revenue cut-off", "area": "Revenue", "due": "2026-11-03", "description": "Document the invoices recorded near month-end.", "status": "signed_off", "signedAt": "2026-11-03T14:15:00Z" },
+        { "title": "Review accrual support", "area": "Expenses", "due": "2026-11-04", "description": "Check the schedule supporting outstanding expenses.", "status": "signed_off", "signedAt": "2026-11-04T16:30:00Z" },
+        { "title": "Review the close package", "area": "Reporting", "due": "2026-11-05", "description": "Check the reporting package and review notes.", "status": "signed_off", "signedAt": "2026-11-05T15:40:00Z" }
+      ]
+    },
+    {
+      "id": "792f52cb-6756-46c2-a6b2-965ae7fdfc36",
+      "month": "2026-11-01",
+      "createdAt": "2026-12-01T10:30:00Z",
+      "tasks": [
+        { "title": "Confirm operating cash balances", "area": "Cash", "due": "2026-12-02", "description": "Compare operating cash to month-end statements and note any in-transit movements.", "status": "signed_off", "signedAt": "2026-12-02T16:20:00Z" },
+        { "title": "Review outstanding cash items", "area": "Cash", "due": "2026-12-03", "description": "Check outstanding cash activity and describe items requiring follow-up.", "status": "review", "submittedAt": "2026-12-02T14:05:00Z" },
+        { "title": "Review revenue cut-off", "area": "Revenue", "due": "2026-12-03", "description": "Provide the cut-off schedule and evidence for invoices recorded near month-end.", "status": "changes", "submittedAt": "2026-12-02T11:00:00Z", "returnedAt": "2026-12-02T14:15:00Z", "returnNote": "Show the service dates for the last two invoices on the schedule." },
+        { "title": "Review receivables aging", "area": "Revenue", "due": "2026-12-04", "description": "Review long-outstanding balances and record explanations for material changes.", "status": "open", "blocker": "Waiting for the final aging report from Billing.", "blockedAt": "2026-12-02T10:20:00Z" },
+        { "title": "Confirm expense completeness", "area": "Expenses", "due": "2026-12-04", "description": "Check for outstanding expense reports and gather the supporting schedule.", "status": "open" },
+        { "title": "Review accrual support", "area": "Expenses", "due": "2026-12-05", "description": "Collect source support for outstanding expenses, including November service invoices.", "status": "open" },
+        { "title": "Document material variances", "area": "Reporting", "due": "2026-12-06", "description": "Explain the principal changes in operating costs from the prior month.", "status": "open" },
+        { "title": "Review the close package", "area": "Reporting", "due": "2026-12-07", "description": "Confirm the final reports, outstanding questions and review notes are ready.", "status": "open" }
+      ]
+    }
+  ]
+}

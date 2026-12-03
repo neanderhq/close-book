@@ -13,7 +13,16 @@ secrets:
 x-neander:
   contract_version: 2
   managed_services:
-    web: [auth, email]
+    web: [auth, storage, email, scheduling]
+  functions:
+    due-reminder:
+      source: scheduler
+      runtime: nodejs22.x
+      handler: tick.handler
+      environment:
+        CLOSE_BOOK_TICK_URL:
+          binding: public_origin
+          path: /api/close/jobs/tick
   migration: nextjs-drizzle
   ingress:
     service: web
@@ -47,6 +56,13 @@ x-neander:
       required: false
       source: user
       provider: null
+    - service: web
+      name: CLOSE_BOOK_TICK_ARN
+      required: true
+      source: provisioned
+      provider: Neander
+      binding: function_arn
+      resource: due-reminder
   probes:
     - path: /api/health
       success_status_range: 2xx

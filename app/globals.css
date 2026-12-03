@@ -163,3 +163,36 @@
   --chart-4: #929292;
   --chart-5: #767676;
 }
+
+.close-progress {
+  appearance: none;
+  overflow: hidden;
+  border-radius: var(--radius);
+  background: var(--muted);
+  accent-color: var(--primary);
+}
+
+.close-progress::-webkit-progress-bar { background: var(--muted); }
+.close-progress::-webkit-progress-value { background: var(--primary); }
+.close-progress::-moz-progress-bar { background: var(--primary); }
+
+@media (max-width: 640px) {
+  :is(.close-workspace, .close-account, .close-dialog) :is([data-slot="button"], [data-slot="input"], [role="combobox"], [role="tab"]),
+  [data-slot="select-item"] {
+    min-block-size: 44px;
+  }
+
+  .close-workspace nav[aria-label="Workspace navigation"] button {
+    min-block-size: 44px;
+    min-inline-size: 44px;
+  }
+
+  .close-dialog fieldset > div {
+    min-block-size: 44px;
+  }
+
+  .close-dialog fieldset label {
+    align-self: stretch;
+    cursor: pointer;
+  }
+}
