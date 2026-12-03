@@ -40,8 +40,10 @@ function button(page, label) { return page.getByRole("button", { name: label, ex
 function heading(page, label) { return page.getByRole("heading", { name: label, exact: true }); }
 async function activate(page, label) {
   const control = button(page, label);
-  if (keyboard) await control.press("Enter");
-  else await control.click();
+  if (keyboard) {
+    await expect(control).toBeEnabled();
+    await control.press("Enter");
+  } else await control.click();
 }
 
 async function pick(page, label, value) {
