@@ -176,6 +176,10 @@
 .close-progress::-webkit-progress-value { background: var(--primary); }
 .close-progress::-moz-progress-bar { background: var(--primary); }
 
+.close-workspace nav[aria-label="Workspace navigation"] button:focus-visible {
+  outline-offset: -2px;
+}
+
 @media (max-width: 640px) {
   :is(.close-workspace, .close-account, .close-dialog) :is([data-slot="button"], [data-slot="input"], [role="combobox"], [role="tab"]),
   [data-slot="select-item"] {
