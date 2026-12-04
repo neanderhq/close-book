@@ -16,3 +16,11 @@
   explicit and use isolated test data when persistence is added.
 - Publish approved source through Neander without bypassing protected-main rules.
 - Keep the repository private until its owner authorizes release after acceptance.
+
+## Close Book UI
+
+Use Linear 2.0.0 (reference pilot) on shadcn foundation 1.0.0, both from
+Neander source 8efc425d9d7ff34a075e74dc9269d2ccb6715dc9. A close is a bounded
+workflow with tasks, owners and decisions. The Linear work list and workspace
+shell fit this model. Account pages and financial-close controls use foundation
+components. Keep source-owned framework files unchanged.

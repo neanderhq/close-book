@@ -1,7 +1,11 @@
-import "./style.css";
+import "./globals.css";
+import "@fontsource/inter/400.css";
+import "@fontsource/inter/500.css";
+import "@fontsource/inter/600.css";
 import type { ReactNode } from "react";
-import project from '../project.json';
-export const metadata = { title: project.name };
+
+export const metadata = { title: "Close Book", description: "Track your team's month-end close.", robots: { index: false, follow: false } };
+
 export default function Layout({ children }: { children: ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;
 }

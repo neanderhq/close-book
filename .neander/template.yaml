@@ -1,0 +1,28 @@
+contract_version: 1
+id: close-book
+title: Close Book
+description: |
+  Run month-end close in a shared workspace. Start a period from the recurring checklist or a prior close, assign a preparer and reviewer, and see what still blocks sign-off.
+
+  Keep supporting files private, preserve return notes and approvals in the activity history, and close the period once every task is signed off.
+category: Business & Productivity
+best_for: In-house finance teams coordinating a recurring month-end close
+features:
+  - Reusable close checklists and named task assignments
+  - Private evidence, change requests and reviewer sign-off
+  - Close history and due-date email reminders
+included:
+  - Controller, preparer and reviewer workflows
+  - Managed PostgreSQL migrations
+  - Two fictional close periods for template verification
+thumbnail: template/thumbnail.png
+screenshots:
+  - template/screenshots/task-review.png
+  - template/screenshots/period-history.png
+commands:
+  install: [pnpm, install, --frozen-lockfile]
+  check: [pnpm, run, check]
+  test: [pnpm, run, test]
+  verify: [node, scripts/template-smoke.mjs]
+seed:
+  command: [node, scripts/seed.mjs]
