@@ -26,6 +26,7 @@ type Team = {
 type Route = { view: "periods" | "team"; period: string | null; task: string | null };
 type Dialog = "start" | "add" | "assign" | "close" | "blocker" | "return" | "approve" | "invite";
 type FocusedDialog = { kind: Dialog; trigger: HTMLElement | null };
+type ReminderFeedback = { kind: "saving" } | { kind: "success" | "error"; message: string };
 const prefix = "/api/close/";
 const emptyRoute: Route = { view: "periods", period: null, task: null };
 const validId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -51,11 +52,15 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
   const [filter, setFilter] = useState("all");
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [reminderFeedback, setReminderFeedback] = useState<ReminderFeedback>();
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
   const [loadVersion, setLoadVersion] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
   const taskTrigger = useRef<HTMLElement | null>(null);
+  const reminderButton = useRef<HTMLButtonElement>(null);
+  const reminderControls = useRef<HTMLDivElement>(null);
+  const savingReminders = reminderFeedback?.kind === "saving";
   const controller = member.role === "controller";
   const shownPeriodId = route.period ?? dashboard?.periods[0]?.id ?? null;
   const currentPeriod = period?.id === shownPeriodId ? period : undefined;
@@ -116,12 +121,19 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
     }
   }, [route.view, route.task, shownPeriodId, loading]);
 
+  useEffect(() => {
+    if (reminderFeedback && reminderFeedback.kind !== "saving" && document.activeElement === reminderButton.current) {
+      reminderControls.current?.scrollIntoView({ block: "nearest" });
+    }
+  }, [reminderFeedback]);
+
   function navigate(next: Route) {
     const params = new URLSearchParams();
     if (next.view === "team") params.set("view", "team");
     if (next.period) params.set("period", next.period);
     if (next.task) params.set("task", next.task);
     history.pushState(null, "", params.size ? "/?" + params : "/");
+    if (!savingReminders) setReminderFeedback(undefined);
     setError("");
     setNotice("");
     setLoading(true);
@@ -138,6 +150,19 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
     setNotice("");
     try { await work(); } catch (cause) { setError(publicError(cause)); }
     finally { setBusy(false); }
+  }
+
+  async function toggleReminders(event: MouseEvent<HTMLButtonElement>) {
+    if (busy || savingReminders) return;
+    event.currentTarget.focus({ preventScroll: true });
+    setReminderFeedback({ kind: "saving" });
+    try {
+      const { enabled } = await api<{ enabled: boolean }>(prefix + "settings/reminders", user, { enabled: !dashboard?.reminders });
+      setDashboard(current => current && { ...current, reminders: enabled });
+      setReminderFeedback({ kind: "success", message: enabled ? "Reminders enabled." : "Reminders turned off." });
+    } catch (cause) {
+      setReminderFeedback({ kind: "error", message: publicError(cause) });
+    }
   }
 
   async function change(data: Record<string, unknown>) {
@@ -238,20 +263,26 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
                 <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                   <div className="grid min-w-0 gap-1"><span className="break-all text-sm font-medium">{item.email}</span>
                     <span className="text-xs text-muted-foreground">{item.role} · {item.delivery === "accepted" ? "Submitted to email service" : "Delivery unconfirmed"} · Expires {dateLabel(item.expires_at)}</span></div>
-                  <Button variant="outline" size="sm" disabled={busy} onClick={() => void operation(async () => {
+                  <Button variant="outline" size="sm" disabled={busy || savingReminders} onClick={() => void operation(async () => {
                     await api(prefix + "invitations/" + item.id + "/revoke", user, {});
                     setTeam(await api<Team>(prefix + "team", user));
                   })}>Revoke</Button>
                 </li>)}</ul> : <p className="text-sm text-muted-foreground">No pending invitations.</p>}
             </SettingsSection>
             <SettingsSection title="Due-date reminders" description="Email the assigned preparer or reviewer the day before a task is due, using UTC dates.">
-              <div className="flex flex-wrap items-center justify-between gap-3">
-                <Badge variant="outline">{dashboard?.reminders ? "Enabled" : "Off"}</Badge>
-                <Button variant={dashboard?.reminders ? "outline" : "default"} disabled={busy} onClick={() => void operation(async () => {
-                  const { enabled } = await api<{ enabled: boolean }>(prefix + "settings/reminders", user, { enabled: !dashboard?.reminders });
-                  setDashboard(current => current && { ...current, reminders: enabled });
-                  setNotice(enabled ? "Reminders enabled." : "Reminders turned off.");
-                })}>{dashboard?.reminders ? "Turn off reminders" : "Enable reminders"}</Button>
+              <div ref={reminderControls} className="grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Badge variant="outline">{dashboard?.reminders ? "Enabled" : "Off"}</Badge>
+                  <Button ref={reminderButton} variant={dashboard?.reminders ? "outline" : "default"}
+                    aria-disabled={busy || savingReminders} className="aria-disabled:cursor-default aria-disabled:opacity-50"
+                    onClick={event => void toggleReminders(event)}>
+                    {savingReminders ? "Saving…" : dashboard?.reminders ? "Turn off reminders" : "Enable reminders"}
+                  </Button>
+                </div>
+                {reminderFeedback?.kind === "error" && <Alert variant="destructive">
+                  <AlertDescription>{reminderFeedback.message}</AlertDescription>
+                </Alert>}
+                {reminderFeedback?.kind === "success" && <p role="status" className="text-sm">{reminderFeedback.message}</p>}
               </div>
             </SettingsSection>
           </>}
