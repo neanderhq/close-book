@@ -31,13 +31,20 @@ export async function invite(member: Member, value: unknown) {
       and superseded_at is null and expires_at>now()`, [member.workspace_id, input.email])) {
       throw new Problem(409, "This address already has an active invitation.");
     }
-    const pending = await one<{ count: number }>(client,
-      "select count(*)::int as count from invites where workspace_id=$1 and expires_at>now()+interval '6 days 23 hours'",
-      [member.workspace_id]);
-    if (pending.count >= 30) throw new Problem(429, "You have sent the hourly invitation limit.");
-    return one<{ id: string }>(client, `insert into invites(workspace_id,email,role,token_hash,expires_at)
-      values ($1,$2,$3,$4,now()+interval '7 days') returning id`,
+    // Serialize the shared budget check and reservation across workspaces.
+    await client.query("select pg_advisory_xact_lock(71701, 1)");
+    const reserved = await one<{ id: string }>(client, `insert into invites(workspace_id,email,role,token_hash,expires_at)
+      select $1::uuid,$2::text,$3::text,$4::bytea,statement_timestamp()+interval '7 days'
+      from (
+        select count(*) as deployment_total,
+          count(*) filter (where workspace_id=$1) as workspace_total,
+          count(*) filter (where email=$2) as destination_total
+        from invites where expires_at>statement_timestamp()+interval '6 days 23 hours'
+      ) as budget
+      where deployment_total<60 and workspace_total<30 and destination_total<3 returning id`,
       [member.workspace_id, input.email, input.role, createHash("sha256").update(token).digest()]);
+    if (!reserved) throw new Problem(429, "You have sent the hourly invitation limit.");
+    return reserved;
   });
   let delivery = "accepted";
   try {
