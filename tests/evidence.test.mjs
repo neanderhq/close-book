@@ -70,8 +70,22 @@ test('evidence upload checks the assignment before reading and again under the p
   assert.equal(connect.mock.callCount(), 0);
   assert.equal(save.mock.callCount(), 0);
 
+  for (const [label, state] of [
+    ['task already in review', { status: 'review', closed_at: null }],
+    ['period already closed', { status: 'open', closed_at: '2026-01-31T00:00:00Z' }],
+  ]) {
+    Object.assign(task, state);
+    const conflictRequest = makeRequest({});
+    const conflictReader = t.mock.method(conflictRequest.body, 'getReader');
+    await assert.rejects(uploadEvidence(preparer, 'task', conflictRequest), { status: 409 }, label);
+    assert.equal(conflictReader.mock.callCount(), 0, label);
+    assert.equal(connect.mock.callCount(), 0, label);
+    assert.equal(save.mock.callCount(), 0, label);
+  }
+  Object.assign(task, { status: 'open', closed_at: null });
+
   await assert.rejects(uploadEvidence(preparer, 'task', request), { status: 404 });
-  assert.equal(poolQuery.mock.callCount(), 3);
+  assert.equal(poolQuery.mock.callCount(), 5);
   assert.equal(getReader.mock.callCount(), 1);
   assert.equal(periodLocks, 1);
   assert.equal(save.mock.callCount(), 0);
