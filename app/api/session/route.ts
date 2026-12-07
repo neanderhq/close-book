@@ -16,7 +16,7 @@ export async function POST(request: Request) {
     const data = await body(request);
     const { action } = z.object({ action: z.enum(["verify", "reset", "create"]) }).parse(data);
     if (action === "reset") {
-      await reset(data);
+      await reset(data, request.headers);
       return json({ requested: true });
     }
     const user = await actor(request, action === "create");
