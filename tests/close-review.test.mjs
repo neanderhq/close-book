@@ -22,10 +22,14 @@ const client = {
       rows = [{ period_id: task.period_id }];
     } else if (sql.includes("from tasks t") && sql.includes("submission_id")) {
       if (sql.startsWith("select t.*")) assert.ok(periodLocked);
-      const submission = events.find(event => event.action === "Submitted for review");
+      const query = sql.replace(/\s+/g, " ");
+      assert.match(query, /\(select id::text from activity where task_id=t\.id and action='Submitted for review' order by id desc limit 1\) end as submission_id/);
+      assert.match(query, /where t\.workspace_id=\$1 and t\.id=\$2\b/);
+      assert.equal(values[1], task.id);
+      const submission = events.find(event => event.task_id === values[1] && event.action === "Submitted for review");
       rows = [{ ...task, submission_id: task.status === "review" ? submission?.id ?? null : null }];
     } else if (sql.startsWith("select * from activity")) {
-      rows = structuredClone(events);
+      rows = structuredClone(events.filter(event => event.task_id === values[0]));
     } else if (sql.includes("from evidence")) {
       rows = [{ id: "evidence" }];
     } else if (sql.startsWith("update tasks set status=")) {
@@ -37,7 +41,7 @@ const client = {
       }
     } else if (sql.startsWith("insert into activity")) {
       assert.ok(periodLocked);
-      events.unshift({ id: String(events.length + 1), action: values[4], detail: values[5] });
+      events.unshift({ id: String(events.length + 1), task_id: values[1], action: values[4], detail: values[5] });
     } else {
       throw new Error("Unexpected query: " + sql);
     }
@@ -86,6 +90,9 @@ test("review decisions are bound to the current submission", async () => {
     assert.ok(current.submission_id);
     assert.notEqual(current.submission_id, first.submission_id);
 
+    events.unshift({ id: String(events.length + 1), task_id: "other-task", action: "Submitted for review" });
+    assert.deepEqual(await getTask(reviewer, task.id), current);
+
     for (const decision of [{ action: "approve" }, { action: "return", note: "Please clarify the total." }]) {
       const response = await handle(async () => json(await changeTask(reviewer, task.id, {
         ...decision, submissionId: first.submission_id,
@@ -96,6 +103,108 @@ test("review decisions are bound to the current submission", async () => {
     const approved = await changeTask(reviewer, task.id, { action: "approve", submissionId: current.submission_id });
     assert.equal(approved.status, "signed_off");
   } finally {
+    hooks.deregister();
+  }
+});
+
+const workspaceModules = {
+  "lucide-react": "ArrowLeft BookOpenCheck Check ClipboardList Plus Upload",
+  "@/components/ui/alert": "Alert AlertDescription",
+  "@/components/ui/badge": "Badge",
+  "@/components/ui/button": "Button",
+  "@/components/ui/input": "Input",
+  "@/components/ui/label": "Label",
+  "@/components/ui/separator": "Separator",
+  "@/components/ui/tabs": "Tabs TabsContent TabsList TabsTrigger",
+  "@/components/ui/textarea": "Textarea",
+  "@/src/neander-design-pack/linear/2.0.0/LinearFramework": "LinearPageHeader LinearShell",
+  "./close-forms": "ActionDialog InviteForm Pick StartPeriodForm TaskForm",
+  "./close-views": "Activity EvidenceLink SettingsSection Stats TaskRows TaskStatus",
+};
+
+let reviewRender;
+export function useState(initial) {
+  const { state } = reviewRender;
+  const index = reviewRender.index++;
+  if (!(index in state)) state[index] = initial;
+  return [state[index], value => { state[index] = value; }];
+}
+export const useCallback = callback => callback;
+export const useEffect = () => {};
+export const useRef = current => ({ current });
+export const publicError = error => { throw error; };
+export async function api(path, user, data) {
+  if (path === "/api/close/dashboard") return { periods: [] };
+  reviewRender.requests.push({ path, data });
+  return reviewRender.state[4];
+}
+
+function findElement(element, predicate) {
+  if (Array.isArray(element)) return element.map(child => findElement(child, predicate)).find(Boolean);
+  if (!element?.props) return undefined;
+  return predicate(element) ? element : findElement(element.props.children, predicate);
+}
+
+test("review confirmations send the submission displayed when each dialog opened", async () => {
+  const workspace = new URL("../app/ui/workspace.tsx", import.meta.url);
+  const hooks = registerHooks({
+    resolve(specifier, context, nextResolve) {
+      if (context.parentURL !== workspace.href) return nextResolve(specifier, context);
+      if (specifier === "react" || specifier === "./identity") return nextResolve(import.meta.url, context);
+      if (specifier === "@/lib/close") return nextResolve(new URL("../lib/close.ts", import.meta.url).href, context);
+      const names = workspaceModules[specifier];
+      if (!names) return nextResolve(specifier, context);
+      const exports = names.split(" ").map(name => `export const ${name} = ${JSON.stringify(name)};`).join("\n");
+      return nextResolve("data:text/javascript," + encodeURIComponent(exports), context);
+    },
+    load(url, context, nextLoad) {
+      if (url !== workspace.href) return nextLoad(url, context);
+      const { outputText } = ts.transpileModule(readFileSync(workspace, "utf8"), {
+        compilerOptions: {
+          jsx: ts.JsxEmit.ReactJSX, module: ts.ModuleKind.ESNext, target: ts.ScriptTarget.ES2022,
+        },
+      });
+      return { format: "module", source: outputText, shortCircuit: true };
+    },
+  });
+  try {
+    const { Workspace } = await import(workspace.href);
+    const initialTask = {
+      id: "task", title: "First submission", month: "2026-01-01", due_on: "2026-01-02", status: "review",
+      reviewer_id: "reviewer", submission_id: "1", files: [], events: [],
+    };
+    for (const [action, button, confirmation] of [
+      ["approve", "Sign off", "Confirm sign-off"],
+      ["return", "Request changes", "Return to preparer"],
+    ]) {
+      // Seed Workspace's route and task state slots so the test can simulate a refresh without effects.
+      const state = [{ view: "periods", period: null, task: initialTask.id }];
+      state[4] = initialTask;
+      reviewRender = { state, index: 0, requests: [] };
+      const render = () => {
+        reviewRender.index = 0;
+        return Workspace({ member: { uid: "reviewer", role: "reviewer", workspace: "Close" }, user: {} });
+      };
+      const open = findElement(render(), element => element.type === "Button" && [element.props.children].flat().includes(button));
+      assert.ok(open);
+      open.props.onClick({ currentTarget: {} });
+      assert.ok(findElement(render(), element => element.type === "ActionDialog" && element.props.action === confirmation));
+
+      state[4] = { ...initialTask, title: "New submission", submission_id: "2" };
+      const refreshed = render();
+      assert.ok(findElement(refreshed, element => element.type === "h1" && element.props.children === "New submission"));
+      const dialog = findElement(refreshed, element => element.type === "ActionDialog" && element.props.action === confirmation);
+      assert.ok(dialog);
+      const data = new FormData();
+      data.set("note", "Please update the evidence.");
+      await dialog.props.submit(data);
+      assert.deepEqual(reviewRender.requests, [{
+        path: "/api/close/tasks/task",
+        data: { action, submissionId: initialTask.submission_id, ...(action === "return" ? { note: data.get("note") } : {}) },
+      }]);
+    }
+  } finally {
+    reviewRender = undefined;
     hooks.deregister();
   }
 });
