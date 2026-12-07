@@ -24,20 +24,22 @@ test('evidence upload checks the assignment before reading and again under the p
 
   const preparer = { uid: 'preparer', workspace_id: 'workspace', role: 'preparer' };
   const task = { period_id: 'period', owner_id: preparer.uid, status: 'open', closed_at: null };
-  let nextOwner;
-  const scopedTask = (_query, [workspace, id, role, uid]) => ({
-    rows: workspace === preparer.workspace_id && id === 'task' && role === 'preparer' && uid === task.owner_id ? [{ ...task }] : [],
-  });
+  let pendingTaskChange;
+  const scopedTask = (_query, [workspace, id, role, uid]) => {
+    const visible = role === 'controller' || uid === task.owner_id;
+    return { rows: workspace === preparer.workspace_id && id === 'task' && visible ? [{ ...task }] : [] };
+  };
   const poolQuery = t.mock.method(pg.Pool.prototype, 'query', scopedTask);
-  let periodLocked = false;
+  let periodLocks = 0;
   const connect = t.mock.method(pg.Pool.prototype, 'connect', async () => ({
     async query(query, args) {
       if (query === 'begin' || query === 'rollback') return;
       if (query.includes('from periods') && query.endsWith('for update')) {
-        assert.equal(nextOwner, 'replacement');
-        // The reassignment becomes visible when the upload acquires the period lock.
-        task.owner_id = nextOwner;
-        periodLocked = true;
+        assert.ok(pendingTaskChange);
+        // The concurrent task change becomes visible when the upload acquires the period lock.
+        Object.assign(task, pendingTaskChange);
+        pendingTaskChange = undefined;
+        periodLocks += 1;
         return { rows: [{ closed_at: null }] };
       }
       return scopedTask(query, args);
@@ -47,28 +49,38 @@ test('evidence upload checks the assignment before reading and again under the p
   const save = t.mock.fn();
   t.mock.method(Storage.prototype, 'bucket', () => ({ file: () => ({ save }) }));
 
-  const request = new Request('https://example.test', {
+  const makeRequest = change => new Request('https://example.test', {
     method: 'POST',
     headers: { 'x-file-name': 'support.txt' },
     body: new ReadableStream({
       pull(controller) {
-        nextOwner = 'replacement';
+        pendingTaskChange = change;
         controller.enqueue(new Uint8Array([1]));
         controller.close();
       },
     }, { highWaterMark: 0 }),
     duplex: 'half',
   });
+  const request = makeRequest({ owner_id: 'replacement' });
   const getReader = t.mock.method(request.body, 'getReader');
 
   await assert.rejects(uploadEvidence({ ...preparer, uid: 'other-member' }, 'task', request), { status: 404 });
+  await assert.rejects(uploadEvidence({ ...preparer, uid: 'controller', role: 'controller' }, 'task', request), { status: 403 });
   assert.equal(getReader.mock.callCount(), 0);
   assert.equal(connect.mock.callCount(), 0);
   assert.equal(save.mock.callCount(), 0);
 
   await assert.rejects(uploadEvidence(preparer, 'task', request), { status: 404 });
-  assert.equal(poolQuery.mock.callCount(), 2);
+  assert.equal(poolQuery.mock.callCount(), 3);
   assert.equal(getReader.mock.callCount(), 1);
-  assert.equal(periodLocked, true);
+  assert.equal(periodLocks, 1);
+  assert.equal(save.mock.callCount(), 0);
+
+  task.owner_id = preparer.uid;
+  const reviewRequest = makeRequest({ status: 'review' });
+  const reviewReader = t.mock.method(reviewRequest.body, 'getReader');
+  await assert.rejects(uploadEvidence(preparer, 'task', reviewRequest), { status: 409 });
+  assert.equal(reviewReader.mock.callCount(), 1);
+  assert.equal(periodLocks, 2);
   assert.equal(save.mock.callCount(), 0);
 });
