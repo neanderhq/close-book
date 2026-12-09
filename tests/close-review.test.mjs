@@ -94,11 +94,15 @@ test("review decisions are bound to the current submission", async () => {
     assert.deepEqual(await getTask(reviewer, task.id), current);
 
     for (const decision of [{ action: "approve" }, { action: "return", note: "Please clarify the total." }]) {
-      const response = await handle(async () => json(await changeTask(reviewer, task.id, {
-        ...decision, submissionId: first.submission_id,
-      })));
-      assert.equal(response.status, 409);
-      assert.deepEqual(await getTask(reviewer, task.id), current);
+      for (const [caseName, input] of [
+        ["stale submission ID", { ...decision, submissionId: first.submission_id }],
+        ["missing submission ID", decision],
+      ]) {
+        const response = await handle(async () => json(await changeTask(reviewer, task.id, input)));
+        const context = `${decision.action} with ${caseName}`;
+        assert.equal(response.status, 409, context);
+        assert.deepEqual(await getTask(reviewer, task.id), current, context);
+      }
     }
     const approved = await changeTask(reviewer, task.id, { action: "approve", submissionId: current.submission_id });
     assert.equal(approved.status, "signed_off");
