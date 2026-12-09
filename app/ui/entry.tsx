@@ -14,6 +14,9 @@ import { authorizeSession, changeUser, type Session, type SessionState } from ".
 import { Workspace } from "./workspace";
 
 type Mode = "signin" | "signup" | "reset";
+type Identity = { uid: string | null; generation: number };
+type OwnedSession = { owner: Identity; state: SessionState };
+const initialIdentity: Identity = { uid: null, generation: 0 };
 
 export function AccountCard({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
   return <main className="close-account mx-auto flex min-h-svh w-full max-w-lg flex-col justify-center gap-6 px-4 py-8 sm:px-8">
@@ -34,8 +37,11 @@ export function ErrorNotice({ message }: { message: string }) {
 
 export function Entry() {
   const [auth, setAuth] = useState<Auth | null>(null);
-  const [{ user, session }, setSessionState] = useState<SessionState>({ user: null, session: null });
-  const identity = useRef({ uid: null as string | null });
+  const [{ owner, state: { user, session } }, setSessionState] = useState<OwnedSession>({
+    owner: initialIdentity,
+    state: { user: null, session: null },
+  });
+  const identity = useRef(initialIdentity);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<Mode>("signin");
   const [pending, setPending] = useState(false);
@@ -57,16 +63,18 @@ export function Entry() {
         const request = ++version;
         const uid = current?.uid ?? null;
         if (uid !== identity.current.uid) {
-          identity.current = { uid };
+          identity.current = { uid, generation: identity.current.generation + 1 };
           setError("");
           setNotice("");
           setPending(false);
           setLoading(Boolean(current));
         }
-        setSessionState(state => changeUser(state, current));
+        const requestOwner = identity.current;
+        setSessionState(({ state }) => ({ owner: requestOwner, state: changeUser(state, current) }));
         if (!current) { setLoading(false); return; }
         void api<Session>("/api/session", current).then(result => {
-          if (active && request === version) setSessionState(state => authorizeSession(state, result));
+          if (active && request === version) setSessionState(entry => entry.owner === requestOwner
+            ? { ...entry, state: authorizeSession(entry.state, result) } : entry);
         }).catch(cause => {
           if (active && request === version) setError(publicError(cause));
         }).finally(() => {
@@ -76,12 +84,16 @@ export function Entry() {
     }).catch(cause => {
       if (active) { setError(publicError(cause)); setLoading(false); }
     });
-    return () => { active = false; identity.current = { uid: null }; stop?.(); };
+    return () => {
+      active = false;
+      identity.current = { uid: null, generation: identity.current.generation + 1 };
+      stop?.();
+    };
   }, []);
 
-  async function perform<T>(work: (isCurrent: () => boolean) => Promise<T>) {
-    const owner = identity.current;
-    const isCurrent = () => identity.current === owner;
+  async function perform<T>(work: (isCurrent: () => boolean) => Promise<T>, actionOwner = owner) {
+    const isCurrent = () => identity.current === actionOwner;
+    if (!isCurrent()) return;
     setError("");
     setNotice("");
     setPending(true);
@@ -96,10 +108,14 @@ export function Entry() {
     if (mode === "signup") {
       const credential = await perform(() => createUserWithEmailAndPassword(auth, email.trim(), password));
       if (!credential || auth.currentUser !== credential.user) return;
+      const verificationOwner = identity.current;
+      // Account creation can notify the token listener before returning the credential.
+      if (verificationOwner !== owner &&
+          (verificationOwner.generation !== owner.generation + 1 || verificationOwner.uid !== credential.user.uid)) return;
       await perform(async isCurrent => {
         await api("/api/session", credential.user, { action: "verify" });
         if (isCurrent()) setNotice("Verification email requested. Check your inbox.");
-      });
+      }, verificationOwner);
       return;
     }
     await perform(async isCurrent => {
@@ -112,7 +128,8 @@ export function Entry() {
     });
   }
 
-  function choose(next: Mode) {
+  function choose(next: Mode, actionOwner = owner) {
+    if (identity.current !== actionOwner) return;
     setMode(next);
     setError("");
     setNotice("");
@@ -124,7 +141,14 @@ export function Entry() {
   </AccountCard>;
 
   const messages = <>{error && <ErrorNotice message={error} />}{notice && <p role="status" className="text-sm">{notice}</p>}</>;
-  const leave = async () => { await signOut(auth); if (!auth.currentUser) choose("signin"); };
+  const leave = async () => {
+    if (identity.current !== owner) return;
+    await signOut(auth);
+    const current = identity.current;
+    if (!auth.currentUser && (current === owner || (current.uid === null && current.generation === owner.generation + 1))) {
+      choose("signin", current);
+    }
+  };
   if (user && session?.user.uid === user.uid && session.member) {
     return <Workspace key={user.uid} member={session.member} user={user} leave={leave} />;
   }
@@ -137,10 +161,12 @@ export function Entry() {
     <div className="grid gap-4">{messages}
       <Button disabled={pending} onClick={() => void perform(async isCurrent => {
         await user.reload();
+        if (!isCurrent()) return;
         await user.getIdToken(true);
+        if (!isCurrent()) return;
         const next = await api<Session>("/api/session", user);
         if (!isCurrent()) return;
-        setSessionState(state => authorizeSession(state, next));
+        setSessionState(entry => entry.owner === owner ? { ...entry, state: authorizeSession(entry.state, next) } : entry);
         if (!next.user.verified) setNotice("Your address is still unverified. Open the link in your inbox.");
       })}>I verified my email</Button>
       <Button disabled={pending} variant="outline" onClick={() => void perform(async isCurrent => {
@@ -163,7 +189,8 @@ export function Entry() {
           : await api<{ member: Member }>("/api/session", user, { action: "create", workspace: values.get("workspace"), name });
         if (!isCurrent()) return;
         if (invite) history.replaceState(null, "", location.pathname + location.search);
-        setSessionState(state => authorizeSession(state, { ...session, member }));
+        setSessionState(entry => entry.owner === owner
+          ? { ...entry, state: authorizeSession(entry.state, { ...session, member }) } : entry);
       });
     }}>
       {messages}
