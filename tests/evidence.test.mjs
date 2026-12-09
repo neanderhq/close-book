@@ -25,7 +25,9 @@ test('evidence upload checks the assignment before reading and again under the p
   const preparer = { uid: 'preparer', workspace_id: 'workspace', role: 'preparer' };
   const task = { period_id: 'period', owner_id: preparer.uid, status: 'open', closed_at: null };
   let pendingTaskChange;
-  const scopedTask = (_query, [workspace, id, role, uid]) => {
+  const scopedTask = (query, [workspace, id, role, uid]) => {
+    assert.match(query, /\bwhere\s+t\.workspace_id\s*=\s*\$1\b/i);
+    assert.match(query, /\band\s+\(\s*\(\s*\$3\s*=\s*'controller'\s*\)\s+or\s+t\.owner_id\s*=\s*\$4\s+or\s+t\.reviewer_id\s*=\s*\$4\s*\)\s*$/i);
     const visible = role === 'controller' || uid === task.owner_id;
     return { rows: workspace === preparer.workspace_id && id === 'task' && visible ? [{ ...task }] : [] };
   };
@@ -70,6 +72,13 @@ test('evidence upload checks the assignment before reading and again under the p
   assert.equal(connect.mock.callCount(), 0);
   assert.equal(save.mock.callCount(), 0);
 
+  const crossWorkspaceRequest = makeRequest({});
+  const crossWorkspaceReader = t.mock.method(crossWorkspaceRequest.body, 'getReader');
+  await assert.rejects(uploadEvidence({ ...preparer, workspace_id: 'other-workspace' }, 'task', crossWorkspaceRequest), { status: 404 });
+  assert.equal(crossWorkspaceReader.mock.callCount(), 0);
+  assert.equal(connect.mock.callCount(), 0);
+  assert.equal(save.mock.callCount(), 0);
+
   for (const [label, state] of [
     ['task already in review', { status: 'review', closed_at: null }],
     ['period already closed', { status: 'open', closed_at: '2026-01-31T00:00:00Z' }],
@@ -85,7 +94,7 @@ test('evidence upload checks the assignment before reading and again under the p
   Object.assign(task, { status: 'open', closed_at: null });
 
   await assert.rejects(uploadEvidence(preparer, 'task', request), { status: 404 });
-  assert.equal(poolQuery.mock.callCount(), 5);
+  assert.equal(poolQuery.mock.callCount(), 6);
   assert.equal(getReader.mock.callCount(), 1);
   assert.equal(periodLocks, 1);
   assert.equal(save.mock.callCount(), 0);
