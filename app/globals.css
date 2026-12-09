@@ -207,4 +207,17 @@
     align-self: stretch;
     cursor: pointer;
   }
+
+  /* Give small controls a full 44px square hit area without changing their visible size. */
+  .close-workspace :is(nav[aria-label="Workspace navigation"] button, button[aria-label="Collapse sidebar"], button[aria-label="Expand sidebar"]),
+  .close-dialog [data-slot="checkbox"] {
+    position: relative;
+  }
+
+  .close-workspace :is(nav[aria-label="Workspace navigation"] button, button[aria-label="Collapse sidebar"], button[aria-label="Expand sidebar"])::before,
+  .close-dialog [data-slot="checkbox"]::before {
+    content: "";
+    position: absolute;
+    inset: min(0px, calc((100% - 44px) / 2));
+  }
 }
