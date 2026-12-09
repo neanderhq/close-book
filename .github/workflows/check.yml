@@ -54,6 +54,7 @@ jobs:
       - run: docker build -f .neander/Dockerfile -t "$NEANDER_TEMPLATE_IMAGE" .
       - run: python3 scripts/test_entrypoint.py
       - run: pnpm test:production
+      - run: node scripts/verify-startup.mjs
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:
