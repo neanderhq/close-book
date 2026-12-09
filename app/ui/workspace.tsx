@@ -229,7 +229,7 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
           navigate({ ...emptyRoute, period: currentTask?.period_id ?? shownPeriodId })}><ArrowLeft aria-hidden="true" />Back to close period</Button>}
         <header className="flex min-w-0 flex-wrap items-start justify-between gap-4">
           <div className="grid min-w-0 gap-2">
-            <h1 tabIndex={-1} ref={heading} className="break-words text-2xl font-semibold tracking-tight">{mainHeading}</h1>
+            <h1 tabIndex={-1} ref={heading} className="break-words text-2xl font-semibold tracking-tight outline-none">{mainHeading}</h1>
             {teamOpen ? <p className="text-sm text-muted-foreground">Manage who prepares and reviews close tasks.</p>
               : currentTask ? <div className="flex flex-wrap items-center gap-2"><TaskStatus task={currentTask} /><span className="text-sm text-muted-foreground">{monthLabel(currentTask.month)} · {currentTask.area}</span></div>
               : currentPeriod ? <div className="flex flex-wrap items-center gap-2">
@@ -262,7 +262,7 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
               {team.invitations.length ? <ul className="grid gap-3">{team.invitations.map(item =>
                 <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3">
                   <div className="grid min-w-0 gap-1"><span className="break-all text-sm font-medium">{item.email}</span>
-                    <span className="text-xs text-muted-foreground">{item.role} · {item.delivery === "accepted" ? "Submitted to email service" : "Delivery unconfirmed"} · Expires {dateLabel(item.expires_at)}</span></div>
+                    <span className="text-xs text-muted-foreground">{item.role === "reviewer" ? "Reviewer" : "Preparer"} · {item.delivery === "accepted" ? "Submitted to email service" : "Delivery unconfirmed"} · Expires {dateLabel(item.expires_at)}</span></div>
                   <Button variant="outline" size="sm" disabled={busy || savingReminders} onClick={() => void operation(async () => {
                     await api(prefix + "invitations/" + item.id + "/revoke", user, {});
                     setTeam(await api<Team>(prefix + "team", user));
@@ -273,7 +273,7 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
               <div ref={reminderControls} className="grid gap-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <Badge variant="outline">{dashboard?.reminders ? "Enabled" : "Off"}</Badge>
-                  <Button ref={reminderButton} variant={dashboard?.reminders ? "outline" : "default"}
+                  <Button ref={reminderButton} variant="outline"
                     aria-disabled={busy || savingReminders} className="aria-disabled:cursor-default aria-disabled:opacity-50"
                     onClick={event => void toggleReminders(event)}>
                     {savingReminders ? "Saving…" : dashboard?.reminders ? "Turn off reminders" : "Enable reminders"}
@@ -313,7 +313,7 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
                       navigate({ ...emptyRoute, task: id, period: currentPeriod.id });
                     }} />
                 </TabsContent>
-                <TabsContent className="rounded-lg border p-4" value="history"><h2 className="mb-4 text-lg font-semibold">Period activity</h2><Activity events={currentPeriod.events} taskNames={new Map(currentPeriod.tasks.map(item => [item.id, item.title]))} /></TabsContent>
+                <TabsContent className="rounded-lg border p-4" value="history"><h2 className="mb-4 text-base font-semibold">Period activity</h2><Activity events={currentPeriod.events} taskNames={new Map(currentPeriod.tasks.map(item => [item.id, item.title]))} /></TabsContent>
               </Tabs>
             </>}
           </> : !error && <div className="grid gap-3 rounded-lg border p-5 sm:p-8">
