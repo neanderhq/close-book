@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
+import { randomUUID } from "node:crypto";
 import { registerHooks } from "node:module";
 import { DatabaseSync } from "node:sqlite";
 import { test } from "node:test";
+import { setTimeout as delay } from "node:timers/promises";
 import { SESv2Client } from "@aws-sdk/client-sesv2";
-import { Pool } from "pg";
+import { Client, Pool } from "pg";
 
 const server = new URL("../server/", import.meta.url).href;
 const hooks = registerHooks({
@@ -23,13 +25,18 @@ const first = { role: "controller", workspace_id: "first", workspace: "First", n
 const second = { role: "controller", workspace_id: "second", workspace: "Second", name: "Quinn" };
 const request = email => ({ email, role: "preparer" });
 
-function fixture(t, connect = query => ({ query, release() {} })) {
+function mockMail(t) {
   process.env.DATABASE_URL = "postgresql://fixture.invalid/close_book_test";
   process.env.CLOSE_BOOK_ORIGIN = "https://close-book.example.test";
   delete process.env.CLOSE_BOOK_TEST_RECIPIENTS;
   process.env.NEANDER_EMAIL_FROM = "close-book@example.test";
   process.env.AWS_SES_CONFIGURATION_SET = "fixture";
 
+  return t.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "fixture" }));
+}
+
+function fixture(t, connect = query => ({ query, release() {} })) {
+  const send = mockMail(t);
   const sqlite = new DatabaseSync(":memory:");
   t.after(() => sqlite.close());
   sqlite.function("now", () => 0);
@@ -41,12 +48,15 @@ function fixture(t, connect = query => ({ query, release() {} })) {
     create table invites (id integer primary key, workspace_id text, email text, role text,
       token_hash blob, expires_at integer, used_at integer, superseded_at integer, delivery text);
   `);
-  const insert = sqlite.prepare("insert into invites(workspace_id,email,expires_at) values (?, ?, ?)");
-  const seed = (workspace, email, expiry = 604800) => insert.run(workspace, email, expiry);
+  const insert = sqlite.prepare(`insert into invites(workspace_id,email,expires_at,used_at,superseded_at)
+    values (?, ?, ?, ?, ?)`);
+  const seed = (workspace, email, expiry = 604800, { usedAt = null, supersededAt = null } = {}) =>
+    insert.run(workspace, email, expiry, usedAt, supersededAt);
 
   // Execute the reservation SQL in memory, translating PostgreSQL casts, intervals and locks.
   const query = async (sql, values = []) => {
     if (sql.startsWith("select pg_advisory_xact_lock")) return { rows: [] };
+    if (sql === "set transaction isolation level read committed") return { rows: [] };
     const statement = sqlite.prepare(sql.replace(/::(?:uuid|text|bytea|int)\b/g, "")
       .replaceAll("interval '7 days'", "604800")
       .replaceAll("interval '6 days 23 hours'", "601200")
@@ -56,7 +66,6 @@ function fixture(t, connect = query => ({ query, release() {} })) {
   };
   t.mock.method(Pool.prototype, "connect", async () => connect(query));
   t.mock.method(Pool.prototype, "query", query);
-  const send = t.mock.method(SESv2Client.prototype, "send", async () => ({ MessageId: "fixture" }));
 
   return { seed, send };
 }
@@ -87,6 +96,22 @@ test("the workspace budget rejects invitations while both shared budgets have ro
   assert.deepEqual(await invite(second, request(shared)), { delivery: "accepted" });
   assert.equal(send.mock.callCount(), 1);
 });
+
+for (const [state, timestamps] of [["used", { usedAt: 0 }], ["revoked", { supersededAt: 0 }]]) {
+  for (const [budget, limit] of [["workspace", 30], ["destination", 3], ["deployment", 60]]) {
+    test(`a recent ${state} invitation still counts toward the ${budget} budget`, async t => {
+      const { seed, send } = fixture(t);
+      for (let index = 0; index < limit; index++) {
+        const workspace = budget === "workspace" ? first.workspace_id : `previous-${index % 3}`;
+        const email = budget === "destination" ? shared : `teammate-${index}@example.test`;
+        seed(workspace, email, undefined, index === limit - 1 ? timestamps : undefined);
+      }
+
+      await assert.rejects(invite(first, request(shared)), { status: 429 });
+      assert.equal(send.mock.callCount(), 0);
+    });
+  }
+}
 
 test("reservations at or before the hourly cutoff do not consume quota", async t => {
   const { seed, send } = fixture(t);
@@ -173,5 +198,107 @@ for (const budget of ["deployment", "destination"]) {
     assert.deepEqual(await firstInvite, { delivery: "accepted" });
     await secondRejected;
     assert.equal(send.mock.callCount(), 1);
+  });
+}
+
+const postgresUrl = process.env.CLOSE_BOOK_INVITATION_TEST_DATABASE_URL;
+
+for (const budget of ["deployment", "destination"]) {
+  test(`PostgreSQL sees the committed last ${budget} reservation after waiting`, {
+    skip: !postgresUrl && "Set CLOSE_BOOK_INVITATION_TEST_DATABASE_URL to a dedicated PostgreSQL test database",
+  }, async t => {
+    const send = mockMail(t);
+    const schema = `invitation_test_${randomUUID().replaceAll("-", "")}`;
+    const clients = Array.from({ length: 3 }, () => new Client({
+      connectionString: postgresUrl, connectionTimeoutMillis: 4000, statement_timeout: 6000,
+    }));
+    const [observer, firstClient, secondClient] = clients;
+    let schemaCreated = false;
+    t.after(async () => {
+      try {
+        if (schemaCreated) await observer.query(`drop schema ${schema} cascade`);
+      } finally {
+        await Promise.all(clients.map(client => client.end()));
+      }
+    });
+
+    await Promise.all(clients.map(client => client.connect()));
+    await observer.query(`create schema ${schema}`);
+    schemaCreated = true;
+    await Promise.all(clients.map(client => client.query(`set search_path to ${schema}`)));
+    // A stronger session default exercises the isolation level chosen for reservations.
+    await Promise.all([firstClient, secondClient].map(client =>
+      client.query("set default_transaction_isolation to 'repeatable read'")));
+    const backendIds = await Promise.all([firstClient, secondClient].map(async client => {
+      const { rows } = await client.query("select pg_backend_pid() as pid");
+      return rows[0].pid;
+    }));
+    await observer.query(`
+      create table workspaces (id uuid primary key);
+      create table members (uid text, workspace_id uuid, email text);
+      create table invites (id bigint generated always as identity primary key,
+        workspace_id uuid, email text, role text, token_hash bytea, expires_at timestamptz,
+        used_at timestamptz, superseded_at timestamptz, delivery text);
+    `);
+    const firstController = { ...first, workspace_id: randomUUID() };
+    const secondController = { ...second, workspace_id: randomUUID() };
+    await observer.query("insert into workspaces values ($1), ($2)",
+      [firstController.workspace_id, secondController.workspace_id]);
+    const destination = budget === "destination";
+    await observer.query(`insert into invites(workspace_id,email,expires_at)
+      select case when n % 2 = 0 then $1::uuid else $2::uuid end,
+        case when $3::boolean then $4::text else 'teammate-' || n || '@example.test' end,
+        statement_timestamp()+interval '7 days'
+      from generate_series(1, $5::int) as seed(n)`, [randomUUID(), randomUUID(), destination, shared, destination ? 2 : 59]);
+
+    const readyToCommit = Promise.withResolvers();
+    const resumeCommit = Promise.withResolvers();
+    const available = [firstClient, secondClient];
+    t.mock.method(Pool.prototype, "connect", async () => {
+      const client = available.shift();
+      assert.ok(client, "unexpected transaction connection");
+      return {
+        async query(sql, values) {
+          if (client === firstClient && sql === "commit") {
+            readyToCommit.resolve();
+            await resumeCommit.promise;
+          }
+          return client.query(sql, values);
+        },
+        release() {},
+      };
+    });
+    t.mock.method(Pool.prototype, "query", (sql, values) => observer.query(sql, values));
+
+    const firstInvite = invite(firstController, request(shared));
+    let secondRejected;
+    try {
+      await Promise.race([
+        readyToCommit.promise,
+        firstInvite.then(() => assert.fail("first invitation finished before reaching commit")),
+      ]);
+      secondRejected = assert.rejects(invite(secondController,
+        request(destination ? shared.toUpperCase() : "another@example.test")), { status: 429 });
+      secondRejected.catch(() => {});
+
+      const deadline = performance.now() + 4000;
+      let blocked = false;
+      while (!blocked && performance.now() < deadline) {
+        const { rows } = await observer.query("select $1::int = any(pg_blocking_pids($2::int)) as blocked", backendIds);
+        blocked = rows[0].blocked;
+        if (!blocked) await delay(25);
+      }
+      assert.ok(blocked, "second reservation did not wait for the first transaction");
+      assert.equal(send.mock.callCount(), 0);
+    } finally {
+      resumeCommit.resolve();
+      await Promise.allSettled([firstInvite, secondRejected]);
+    }
+
+    assert.deepEqual(await firstInvite, { delivery: "accepted" });
+    await secondRejected;
+    assert.equal(send.mock.callCount(), 1);
+    const { rows } = await observer.query("select workspace_id, email from invites where token_hash is not null");
+    assert.deepEqual(rows, [{ workspace_id: firstController.workspace_id, email: shared }]);
   });
 }

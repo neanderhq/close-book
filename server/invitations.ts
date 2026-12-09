@@ -23,6 +23,8 @@ export async function invite(member: Member, value: unknown) {
   const link = new URL("/", origin());
   link.hash = new URLSearchParams({ invite: token }).toString();
   const reservation = await transaction(async client => {
+    // The budget statement needs a fresh snapshot after the advisory lock wait.
+    await client.query("set transaction isolation level read committed");
     await client.query("select id from workspaces where id=$1 for update", [member.workspace_id]);
     if (await one(client, "select uid from members where workspace_id=$1 and email=$2", [member.workspace_id, input.email])) {
       throw new Problem(409, "This person is already in the workspace.");
