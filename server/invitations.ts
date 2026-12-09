@@ -35,13 +35,14 @@ export async function invite(member: Member, value: unknown) {
     }
     // Serialize the shared budget check and reservation across workspaces.
     await client.query("select pg_advisory_xact_lock(71701, 1)");
+    // Use a fixed elapsed lifetime so expiry can also recover the reservation time.
     const reserved = await one<{ id: string }>(client, `insert into invites(workspace_id,email,role,token_hash,expires_at)
-      select $1::uuid,$2::text,$3::text,$4::bytea,statement_timestamp()+interval '7 days'
+      select $1::uuid,$2::text,$3::text,$4::bytea,statement_timestamp()+interval '168 hours'
       from (
         select count(*) as deployment_total,
           count(*) filter (where workspace_id=$1) as workspace_total,
           count(*) filter (where email=$2) as destination_total
-        from invites where expires_at>statement_timestamp()+interval '6 days 23 hours'
+        from invites where expires_at-interval '168 hours'>statement_timestamp()-interval '1 hour'
       ) as budget
       where deployment_total<60 and workspace_total<30 and destination_total<3 returning id`,
       [member.workspace_id, input.email, input.role, createHash("sha256").update(token).digest()]);

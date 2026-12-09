@@ -58,8 +58,8 @@ function fixture(t, connect = query => ({ query, release() {} })) {
     if (sql.startsWith("select pg_advisory_xact_lock")) return { rows: [] };
     if (sql === "set transaction isolation level read committed") return { rows: [] };
     const statement = sqlite.prepare(sql.replace(/::(?:uuid|text|bytea|int)\b/g, "")
-      .replaceAll("interval '7 days'", "604800")
-      .replaceAll("interval '6 days 23 hours'", "601200")
+      .replaceAll("interval '168 hours'", "604800")
+      .replaceAll("interval '1 hour'", "3600")
       .replace(/ for update$/, ""));
     const parameters = Object.fromEntries(values.map((value, index) => [`$${index + 1}`, value]));
     return { rows: values.length ? statement.all(parameters) : statement.all() };
@@ -202,9 +202,11 @@ for (const budget of ["deployment", "destination"]) {
 }
 
 const postgresUrl = process.env.CLOSE_BOOK_INVITATION_TEST_DATABASE_URL;
+// In New York, seven calendar days from this instant are only 167 elapsed hours.
+const reservationTime = "2025-03-02T08:30:00Z";
 
 for (const budget of ["deployment", "destination"]) {
-  test(`PostgreSQL sees the committed last ${budget} reservation after waiting`, {
+  test(`PostgreSQL counts the committed last ${budget} reservation across spring-forward`, {
     skip: !postgresUrl && "Set CLOSE_BOOK_INVITATION_TEST_DATABASE_URL to a dedicated PostgreSQL test database",
   }, async t => {
     const send = mockMail(t);
@@ -226,6 +228,7 @@ for (const budget of ["deployment", "destination"]) {
     await observer.query(`create schema ${schema}`);
     schemaCreated = true;
     await Promise.all(clients.map(client => client.query(`set search_path to ${schema}`)));
+    await Promise.all(clients.map(client => client.query("set time zone 'America/New_York'")));
     // A stronger session default exercises the isolation level chosen for reservations.
     await Promise.all([firstClient, secondClient].map(client =>
       client.query("set default_transaction_isolation to 'repeatable read'")));
@@ -248,8 +251,9 @@ for (const budget of ["deployment", "destination"]) {
     await observer.query(`insert into invites(workspace_id,email,expires_at)
       select case when n % 2 = 0 then $1::uuid else $2::uuid end,
         case when $3::boolean then $4::text else 'teammate-' || n || '@example.test' end,
-        statement_timestamp()+interval '7 days'
-      from generate_series(1, $5::int) as seed(n)`, [randomUUID(), randomUUID(), destination, shared, destination ? 2 : 59]);
+        $6::timestamptz+interval '168 hours'
+      from generate_series(1, $5::int) as seed(n)`,
+      [randomUUID(), randomUUID(), destination, shared, destination ? 2 : 59, reservationTime]);
 
     const readyToCommit = Promise.withResolvers();
     const resumeCommit = Promise.withResolvers();
@@ -262,6 +266,10 @@ for (const budget of ["deployment", "destination"]) {
           if (client === firstClient && sql === "commit") {
             readyToCommit.resolve();
             await resumeCommit.promise;
+          }
+          if (sql.startsWith("insert into invites")) {
+            // Pin the reservation clock while PostgreSQL evaluates the actual interval arithmetic.
+            return client.query(sql.replaceAll("statement_timestamp()", "$5::timestamptz"), [...values, reservationTime]);
           }
           return client.query(sql, values);
         },
@@ -298,7 +306,9 @@ for (const budget of ["deployment", "destination"]) {
     assert.deepEqual(await firstInvite, { delivery: "accepted" });
     await secondRejected;
     assert.equal(send.mock.callCount(), 1);
-    const { rows } = await observer.query("select workspace_id, email from invites where token_hash is not null");
-    assert.deepEqual(rows, [{ workspace_id: firstController.workspace_id, email: shared }]);
+    const { rows } = await observer.query("select workspace_id, email, expires_at from invites where token_hash is not null");
+    assert.deepEqual(rows, [{
+      workspace_id: firstController.workspace_id, email: shared, expires_at: new Date("2025-03-09T08:30:00Z"),
+    }]);
   });
 }
