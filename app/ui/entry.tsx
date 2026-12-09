@@ -142,7 +142,7 @@ export function Entry() {
 
   const messages = <>{error && <ErrorNotice message={error} />}{notice && <p role="status" className="text-sm">{notice}</p>}</>;
   const leave = async () => {
-    if (identity.current !== owner) return;
+    if (identity.current !== owner || auth.currentUser?.uid !== owner.uid) return;
     await signOut(auth);
     const current = identity.current;
     if (!auth.currentUser && (current === owner || (current.uid === null && current.generation === owner.generation + 1))) {

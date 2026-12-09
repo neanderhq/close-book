@@ -96,6 +96,7 @@ async function mountEntry() {
   await setImmediate();
   return {
     render, requests, signOuts,
+    setCurrentUser(user) { auth.currentUser = user; },
     emit(user) {
       auth.currentUser = user;
       onTokenChanged(user);
@@ -105,6 +106,22 @@ async function mountEntry() {
 }
 
 const workspaceIn = tree => findElement(tree, element => element.type === "Workspace");
+
+test("Entry ignores a stale workspace sign-out before the token listener observes an account switch", async () => {
+  const entry = await mountEntry();
+  entry.emit(first).resolve(firstSession);
+  await setImmediate();
+  const workspace = workspaceIn(entry.render());
+
+  entry.setCurrentUser(second);
+  await workspace.props.leave();
+  assert.deepEqual(entry.signOuts, []);
+
+  entry.emit(second).resolve(secondSession);
+  await setImmediate();
+  await workspaceIn(entry.render()).props.leave();
+  assert.deepEqual(entry.signOuts, [second]);
+});
 
 for (const outcome of ["succeeds", "fails"]) {
   test(`Entry removes the previous workspace while the next account lookup waits and then ${outcome}`, async () => {
