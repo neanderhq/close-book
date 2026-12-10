@@ -59,12 +59,15 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   const refresh = new Map();
   const issued = new Map();
   const objects = new Map();
+  const uploadStarts = [];
+  const uploads = new Map();
   const messages = [];
   const accountRequests = [];
   const accepted = new Set(recipients);
   const seededPassword = randomBytes(24).toString("base64url") + "-A1";
   let schedule;
   let nextSend = "accepted";
+  let pausedUpload;
 
   function createUser({ uid = randomUUID(), email, password = seededPassword, verified = true }) {
     assert.match(email, /@example\.test$/i, "Provider fixtures only accept reserved test addresses");
@@ -212,11 +215,46 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
       if (request.method === "POST" && path.pathname.includes("/upload/") && path.pathname.endsWith(`/b/${bucket}/o`)) {
         assert.equal(path.searchParams.get("ifGenerationMatch"), "0");
         const name = path.searchParams.get("name");
-        const data = unpackUpload(request, await bytes(request));
         assert.match(name, /^evidence\/(?:[a-f0-9-]{36}\/){2}[a-f0-9-]{36}$/);
         if (objects.has(name)) return send(response, 412, { error: { code: 412, message: "Already exists" } });
+        if (path.searchParams.get("uploadType") === "resumable") {
+          const metadata = JSON.parse((await bytes(request)).toString());
+          assert.equal(metadata.cacheControl, "private, no-store");
+          const session = randomUUID();
+          uploads.set(session, name);
+          uploadStarts.push(name);
+          return send(response, 200, {}, { location: `http://${request.headers.host}${path.pathname}?upload_id=${session}` });
+        }
+        const data = unpackUpload(request, await bytes(request));
         objects.set(name, data);
         return send(response, 200, { bucket, name, size: String(data.length), generation: "1", ...checksums(data) });
+      }
+      if (path.pathname.includes("/upload/") && path.searchParams.has("upload_id")) {
+        const session = path.searchParams.get("upload_id");
+        const name = uploads.get(session);
+        if (!name) return send(response, 404, { error: { code: 404, message: "No active fixture upload" } });
+        if (request.method === "DELETE") {
+          uploads.delete(session);
+          return send(response, 499, {});
+        }
+        assert.equal(request.method, "PUT");
+        const data = await bytes(request);
+        if (!data.length) return send(response, 308, {});
+        const pause = pausedUpload;
+        if (pause) pausedUpload = undefined;
+        try {
+          if (pause) {
+            pause.started.resolve({ name, interrupt: () => response.destroy(), isCanceled: () => !uploads.has(session) });
+            await pause.resume.promise;
+          }
+          if (uploads.get(session) !== name) return send(response, 404, { error: { code: 404, message: "No active fixture upload" } });
+          assert.equal(objects.has(name), false);
+          objects.set(name, data);
+          uploads.delete(session);
+          return send(response, 200, { bucket, name, size: String(data.length), generation: "1", ...checksums(data) });
+        } finally {
+          pause?.finished.resolve();
+        }
       }
       const stored = new RegExp(`/b/${bucket}/o/(.+)$`).exec(path.pathname);
       if (stored) {
@@ -259,9 +297,17 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
     STORAGE_EMULATOR_HOST: new URL("/storage/v1", binding).href,
   };
   return {
-    environment, accountRequests, messages, objects, seededPassword, createUser,
+    environment, accountRequests, messages, objects, uploadStarts, seededPassword, createUser,
     get schedule() { return schedule; },
     failNextSend: result => { nextSend = result; },
+    pauseNextUpload() {
+      assert.equal(pausedUpload, undefined);
+      const started = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const finished = Promise.withResolvers();
+      pausedUpload = { started, resume, finished };
+      return { started: started.promise, resume: resume.resolve, finished: finished.promise };
+    },
     async tokenFor(email, password = seededPassword) {
       const login = await fetch(host + "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=close-book-fixture", {
         method: "POST", headers: { "content-type": "application/json" },
