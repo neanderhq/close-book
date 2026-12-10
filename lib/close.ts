@@ -23,6 +23,7 @@ export type Task = {
   id: string; period_id: string; title: string; description: string; area: string; due_on: string; status: Status;
   blocker: string | null; owner_id: string | null; owner: string | null; reviewer_id: string | null;
   reviewer: string | null; signed_at: string | null; signed_by: string | null; updated_at: string;
+  submission_id: string | null;
 };
 export type Event = { id: string; actor_name: string; action: string; detail: string | null; happened_at: string; task_id: string | null };
 export type Evidence = { id: string; name: string; size: number; uploaded_at: string };
