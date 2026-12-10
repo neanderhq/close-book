@@ -190,6 +190,76 @@ async function checkAPI(path, token, expected, data) {
   return response;
 }
 
+async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside) {
+  const { rows: [source] } = await pool.query("select workspace_id,owner_id from tasks where id=$1", [task]);
+  const { rows: [other] } = await pool.query("select uid from members where workspace_id=$1 and email=$2", [source.workspace_id, recipient.other]);
+  const { rows: [isolated] } = await pool.query("select workspace_id from members where uid=$1", [outside.uid]);
+  const isolatedPreparer = providers.createUser({ email: "isolated-storage@example.test", password });
+  const isolatedToken = await providers.tokenFor(isolatedPreparer.email, password);
+  await pool.query("insert into members(uid,workspace_id,email,name,role) values($1,$2,$3,'Isolated fixture preparer','preparer')",
+    [isolatedPreparer.uid, isolated.workspace_id, isolatedPreparer.email]);
+  const { rows: periods } = await pool.query(
+    "insert into periods(workspace_id,month) values($1,'2038-01-01'),($1,'2038-02-01'),($2,'2038-03-01') returning id",
+    [source.workspace_id, isolated.workspace_id],
+  );
+  const [first, second, unrelated] = periods.map(period => period.id);
+  const { rows: uploadTasks } = await pool.query(`
+    insert into tasks(workspace_id,period_id,title,area,position,due_on,owner_id)
+    values($1,$2,'First upload fixture','Cash',0,'2038-01-31',$3),
+          ($1,$4,'Second upload fixture','Cash',0,'2038-02-28',$5),
+          ($6,$7,'Isolated upload fixture','Cash',0,'2038-03-31',$8) returning id`,
+  [source.workspace_id, first, source.owner_id, second, other.uid, isolated.workspace_id, unrelated, isolatedPreparer.uid]);
+  const bytesLimit = 1024 * 1024 * 1024;
+  const objectLimit = 1000;
+  const remainingBytes = bytesLimit - storageBytes.length;
+  const fullObjectSize = Math.floor(remainingBytes / (objectLimit - 1));
+  await pool.query(`
+    with inventory as (
+      insert into tasks(workspace_id,period_id,title,area,position,due_on,owner_id)
+      select $1,$2,'Retained evidence fixture '||n,'Cash',n,'2038-01-31',$3
+      from generate_series(1,100) n returning id,position
+    )
+    insert into evidence(id,task_id,name,size,uploaded_by)
+    select gen_random_uuid(),inventory.id,'Stored '||n||'.csv',
+      $4::integer+case when position=100 and n=9 then $5::integer else 0 end,$3
+    from inventory cross join lateral generate_series(1,case when position=100 then 9 else 10 end) n`,
+  [source.workspace_id, first, source.owner_id, fullObjectSize, remainingBytes % (objectLimit - 1)]);
+
+  const upload = (index, token) => fetch(origin + "/api/close/tasks/" + uploadTasks[index].id + "/evidence", {
+    method: "POST", headers: { authorization: "Bearer " + token, "x-file-name": "Capacity fixture.csv" },
+    body: storageBytes, signal: AbortSignal.timeout(20_000),
+  });
+  try {
+    const starts = providers.uploadStarts.length;
+    const paused = providers.pauseNextUpload();
+    const inProgress = upload(0, preparerToken);
+    let accepted;
+    try {
+      const firstWrite = await Promise.race([paused.started, inProgress]);
+      assert.ok(firstWrite.name?.startsWith("evidence/" + source.workspace_id + "/"));
+      const denied = await upload(1, otherToken);
+      assert.equal(denied.status, 409);
+      assert.match(await denied.text(), /workspace has reached its evidence storage limit/i);
+      assert.equal(providers.uploadStarts.length, starts + 1, "The full workspace starts no second provider session");
+      assert.equal((await upload(2, isolatedToken)).status, 201, "An independent workspace can still upload");
+    } finally {
+      paused.resume();
+      accepted = await inProgress;
+    }
+    assert.equal(accepted.status, 201);
+    const { rows: [usage] } = await pool.query(`select count(*)::int as files, sum(e.size)::int as bytes
+      from evidence e join tasks t on t.id=e.task_id where t.workspace_id=$1`, [source.workspace_id]);
+    assert.deepEqual(usage, { files: objectLimit, bytes: bytesLimit });
+  } finally {
+    const periodIds = [first, second, unrelated];
+    await pool.query("delete from activity where period_id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from evidence where task_id in (select id from tasks where period_id=any($1::uuid[]))", [periodIds]);
+    await pool.query("delete from tasks where period_id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from periods where id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from members where uid=$1", [isolatedPreparer.uid]);
+  }
+}
+
 async function waitDatabase(url) {
   pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 800 });
   for (let attempts = 0; attempts < 60; attempts++) {
@@ -315,11 +385,36 @@ try {
   await preparer.getByText("Waiting on the final cash statement.", { exact: true }).first().waitFor();
   assert.ok(await button(preparer, "Submit for review").isDisabled());
   await activate(preparer, "Clear blocker");
+  const taskPath = "tasks/" + task;
+  const delayed = providers.pauseNextUpload();
+  const failedUpload = fetch(origin + "/api/close/" + taskPath + "/evidence", {
+    method: "POST", headers: { authorization: "Bearer " + preparerToken, "x-file-name": "Interrupted.csv" },
+    body: storageBytes, signal: AbortSignal.timeout(30_000),
+  });
+  let pendingObject;
+  try {
+    const pending = await Promise.race([delayed.started, failedUpload]);
+    assert.equal(typeof pending.interrupt, "function", "The storage fixture received a pending upload");
+    pendingObject = pending.name;
+    const pendingId = pendingObject.split("/").at(-1);
+    const reservation = () => pool.query("select upload_session from evidence where id=$1", [pendingId]);
+    const outstanding = await reservation();
+    assert.equal(outstanding.rowCount, 1, "The outstanding provider write still reserves quota");
+    pending.interrupt();
+    assert.equal((await failedUpload).status, 503);
+    assert.ok(pending.isCanceled(), `Storage received the cancellation for ${new URL(outstanding.rows[0].upload_session).pathname}`);
+    assert.equal((await reservation()).rowCount, 0, "Cancellation reclaims the reservation before a late write can resume");
+  } finally {
+    delayed.resume();
+  }
+  await delayed.finished;
+  assert.equal(providers.objects.has(pendingObject), false);
+  await verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside);
+
   await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support.csv", mimeType: "text/csv", buffer: storageBytes });
   await activate(preparer, "Upload evidence");
   await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
 
-  const taskPath = "tasks/" + task;
   const persisted = await (await checkAPI(taskPath, preparerToken, 200)).json();
   assert.equal(persisted.files.length, 1);
   const evidencePath = taskPath + "/evidence/" + persisted.files[0].id;

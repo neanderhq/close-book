@@ -67,7 +67,7 @@ export async function getTask(member: Member, id: string): Promise<TaskDetail> {
   if (!task) throw new Problem(404, noTask);
   const [events, files] = await Promise.all([
     db().query<Event>("select * from activity where task_id=$1 order by id desc limit 200", [id]),
-    db().query<Evidence>("select id,name,size,uploaded_at from evidence where task_id=$1 order by uploaded_at,id", [id]),
+    db().query<Evidence>("select id,name,size,uploaded_at from evidence where task_id=$1 and name<>'' order by uploaded_at,id", [id]),
   ]);
   return { ...task, events: events.rows, files: files.rows };
 }
@@ -197,7 +197,7 @@ export async function changeTask(member: Member, id: string, value: unknown) {
       checkPreparer(member, task);
       if (task.blocker) throw new Problem(409, "Clear the blocker before submitting.");
       if (!task.reviewer_id) throw new Problem(409, "Ask the controller to assign a reviewer.");
-      if (!await one(client, "select id from evidence where task_id=$1 limit 1", [id])) {
+      if (!await one(client, "select id from evidence where task_id=$1 and name<>'' limit 1", [id])) {
         throw new Problem(409, "Upload supporting evidence before submitting.");
       }
       await client.query("update tasks set status='review',updated_at=clock_timestamp() where id=$1", [id]);
