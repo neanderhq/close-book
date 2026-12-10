@@ -30,8 +30,9 @@ async function discardUpload(client: PoolClient, member: Member, pending: Pendin
   const emulator = process.env.STORAGE_EMULATOR_HOST;
   const app = emulator ? new URL(origin()) : undefined;
   const fixture = emulator && app?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(app.hostname);
-  const providerOrigin = fixture ? new URL(emulator).origin : "https://storage.googleapis.com";
-  if (uri.origin !== providerOrigin || !uri.pathname.startsWith("/upload/storage/v1/")) {
+  const provider = new URL(fixture ? emulator : "https://storage.googleapis.com");
+  const uploadPath = provider.pathname.replace(/\/$/, "") + "/upload/storage/v1/";
+  if (uri.origin !== provider.origin || !uri.pathname.startsWith(uploadPath)) {
     throw new Error("Unexpected evidence storage endpoint.");
   }
   const canceled = await fetch(uri, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(storageTimeout) });

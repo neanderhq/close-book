@@ -315,11 +315,35 @@ try {
   await preparer.getByText("Waiting on the final cash statement.", { exact: true }).first().waitFor();
   assert.ok(await button(preparer, "Submit for review").isDisabled());
   await activate(preparer, "Clear blocker");
+  const taskPath = "tasks/" + task;
+  const delayed = providers.pauseNextUpload();
+  const failedUpload = fetch(origin + "/api/close/" + taskPath + "/evidence", {
+    method: "POST", headers: { authorization: "Bearer " + preparerToken, "x-file-name": "Interrupted.csv" },
+    body: storageBytes, signal: AbortSignal.timeout(30_000),
+  });
+  let pendingObject;
+  try {
+    const pending = await Promise.race([delayed.started, failedUpload]);
+    assert.equal(typeof pending.interrupt, "function", "The storage fixture received a pending upload");
+    pendingObject = pending.name;
+    const pendingId = pendingObject.split("/").at(-1);
+    const reservation = () => pool.query("select upload_session from evidence where id=$1", [pendingId]);
+    const outstanding = await reservation();
+    assert.equal(outstanding.rowCount, 1, "The outstanding provider write still reserves quota");
+    pending.interrupt();
+    assert.equal((await failedUpload).status, 503);
+    assert.ok(pending.isCanceled(), `Storage received the cancellation for ${new URL(outstanding.rows[0].upload_session).pathname}`);
+    assert.equal((await reservation()).rowCount, 0, "Cancellation reclaims the reservation before a late write can resume");
+  } finally {
+    delayed.resume();
+  }
+  await delayed.finished;
+  assert.equal(providers.objects.has(pendingObject), false);
+
   await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support.csv", mimeType: "text/csv", buffer: storageBytes });
   await activate(preparer, "Upload evidence");
   await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
 
-  const taskPath = "tasks/" + task;
   const persisted = await (await checkAPI(taskPath, preparerToken, 200)).json();
   assert.equal(persisted.files.length, 1);
   const evidencePath = taskPath + "/evidence/" + persisted.files[0].id;

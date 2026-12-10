@@ -66,6 +66,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   const seededPassword = randomBytes(24).toString("base64url") + "-A1";
   let schedule;
   let nextSend = "accepted";
+  let pausedUpload;
 
   function createUser({ uid = randomUUID(), email, password = seededPassword, verified = true }) {
     assert.match(email, /@example\.test$/i, "Provider fixtures only accept reserved test addresses");
@@ -237,10 +238,21 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
         assert.equal(request.method, "PUT");
         const data = await bytes(request);
         if (!data.length) return send(response, 308, {});
-        assert.equal(objects.has(name), false);
-        objects.set(name, data);
-        uploads.delete(session);
-        return send(response, 200, { bucket, name, size: String(data.length), generation: "1", ...checksums(data) });
+        const pause = pausedUpload;
+        if (pause) pausedUpload = undefined;
+        try {
+          if (pause) {
+            pause.started.resolve({ name, interrupt: () => response.destroy(), isCanceled: () => !uploads.has(session) });
+            await pause.resume.promise;
+          }
+          if (uploads.get(session) !== name) return send(response, 404, { error: { code: 404, message: "No active fixture upload" } });
+          assert.equal(objects.has(name), false);
+          objects.set(name, data);
+          uploads.delete(session);
+          return send(response, 200, { bucket, name, size: String(data.length), generation: "1", ...checksums(data) });
+        } finally {
+          pause?.finished.resolve();
+        }
       }
       const stored = new RegExp(`/b/${bucket}/o/(.+)$`).exec(path.pathname);
       if (stored) {
@@ -286,6 +298,14 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
     environment, accountRequests, messages, objects, seededPassword, createUser,
     get schedule() { return schedule; },
     failNextSend: result => { nextSend = result; },
+    pauseNextUpload() {
+      assert.equal(pausedUpload, undefined);
+      const started = Promise.withResolvers();
+      const resume = Promise.withResolvers();
+      const finished = Promise.withResolvers();
+      pausedUpload = { started, resume, finished };
+      return { started: started.promise, resume: resume.resolve, finished: finished.promise };
+    },
     async tokenFor(email, password = seededPassword) {
       const login = await fetch(host + "/identitytoolkit.googleapis.com/v1/accounts:signInWithPassword?key=close-book-fixture", {
         method: "POST", headers: { "content-type": "application/json" },
