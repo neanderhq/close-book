@@ -1,19 +1,22 @@
 "use client";
 
-import { useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { BookOpenCheck } from "lucide-react";
-import { createUserWithEmailAndPassword, onIdTokenChanged, signInWithEmailAndPassword, signOut, type Auth, type User } from "@firebase/auth";
+import { createUserWithEmailAndPassword, onIdTokenChanged, signInWithEmailAndPassword, signOut, type Auth } from "@firebase/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Alert, AlertDescription } from "@/components/ui/alert";
-import { type Actor, type Member } from "@/server/auth";
+import { type Member } from "@/server/auth";
 import { api, loadAuth, publicError } from "./identity";
+import { authorizeSession, changeUser, type Session, type SessionState } from "./session-state";
 import { Workspace } from "./workspace";
 
-type Session = { user: Actor; member: Member | null };
 type Mode = "signin" | "signup" | "reset";
+type Identity = { uid: string | null; generation: number };
+type OwnedSession = { owner: Identity; state: SessionState };
+const initialIdentity: Identity = { uid: null, generation: 0 };
 
 export function AccountCard({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
   return <main className="close-account mx-auto flex min-h-svh w-full max-w-lg flex-col justify-center gap-6 px-4 py-8 sm:px-8">
@@ -34,8 +37,11 @@ export function ErrorNotice({ message }: { message: string }) {
 
 export function Entry() {
   const [auth, setAuth] = useState<Auth | null>(null);
-  const [user, setUser] = useState<User | null>(null);
-  const [session, setSession] = useState<Session | null>(null);
+  const [{ owner, state: { user, session } }, setSessionState] = useState<OwnedSession>({
+    owner: initialIdentity,
+    state: { user: null, session: null },
+  });
+  const identity = useRef(initialIdentity);
   const [loading, setLoading] = useState(true);
   const [mode, setMode] = useState<Mode>("signin");
   const [pending, setPending] = useState(false);
@@ -55,10 +61,20 @@ export function Entry() {
       if (!client) { setLoading(false); return; }
       stop = onIdTokenChanged(client, current => {
         const request = ++version;
-        setUser(current);
-        if (!current) { setSession(null); setLoading(false); return; }
+        const uid = current?.uid ?? null;
+        if (uid !== identity.current.uid) {
+          identity.current = { uid, generation: identity.current.generation + 1 };
+          setError("");
+          setNotice("");
+          setPending(false);
+          setLoading(Boolean(current));
+        }
+        const requestOwner = identity.current;
+        setSessionState(({ state }) => ({ owner: requestOwner, state: changeUser(state, current) }));
+        if (!current) { setLoading(false); return; }
         void api<Session>("/api/session", current).then(result => {
-          if (active && request === version) setSession(result);
+          if (active && request === version) setSessionState(entry => entry.owner === requestOwner
+            ? { ...entry, state: authorizeSession(entry.state, result) } : entry);
         }).catch(cause => {
           if (active && request === version) setError(publicError(cause));
         }).finally(() => {
@@ -68,36 +84,52 @@ export function Entry() {
     }).catch(cause => {
       if (active) { setError(publicError(cause)); setLoading(false); }
     });
-    return () => { active = false; stop?.(); };
+    return () => {
+      active = false;
+      identity.current = { uid: null, generation: identity.current.generation + 1 };
+      stop?.();
+    };
   }, []);
 
-  async function perform(work: () => Promise<void>) {
+  async function perform<T>(work: (isCurrent: () => boolean) => Promise<T>, actionOwner = owner) {
+    const isCurrent = () => identity.current === actionOwner;
+    if (!isCurrent()) return;
     setError("");
     setNotice("");
     setPending(true);
-    try { await work(); } catch (cause) { setError(publicError(cause)); }
-    finally { setPending(false); }
+    try { return await work(isCurrent); } catch (cause) { if (isCurrent()) setError(publicError(cause)); }
+    finally { if (isCurrent()) setPending(false); }
   }
 
   async function sign(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (!auth) return;
     const password = String(new FormData(event.currentTarget).get("password") ?? "");
-    await perform(async () => {
+    if (mode === "signup") {
+      const credential = await perform(() => createUserWithEmailAndPassword(auth, email.trim(), password));
+      if (!credential || auth.currentUser !== credential.user) return;
+      const verificationOwner = identity.current;
+      // Account creation can notify the token listener before returning the credential.
+      if (verificationOwner !== owner &&
+          (verificationOwner.generation !== owner.generation + 1 || verificationOwner.uid !== credential.user.uid)) return;
+      await perform(async isCurrent => {
+        await api("/api/session", credential.user, { action: "verify" });
+        if (isCurrent()) setNotice("Verification email requested. Check your inbox.");
+      }, verificationOwner);
+      return;
+    }
+    await perform(async isCurrent => {
       if (mode === "reset") {
         await api("/api/session", null, { action: "reset", email: email.trim() });
-        setNotice("If this address has an account, a password reset email is on the way.");
-      } else if (mode === "signup") {
-        const credential = await createUserWithEmailAndPassword(auth, email.trim(), password);
-        await api("/api/session", credential.user, { action: "verify" });
-        setNotice("Verification email requested. Check your inbox.");
+        if (isCurrent()) setNotice("If this address has an account, a password reset email is on the way.");
       } else {
         await signInWithEmailAndPassword(auth, email.trim(), password);
       }
     });
   }
 
-  function choose(next: Mode) {
+  function choose(next: Mode, actionOwner = owner) {
+    if (identity.current !== actionOwner) return;
     setMode(next);
     setError("");
     setNotice("");
@@ -109,8 +141,18 @@ export function Entry() {
   </AccountCard>;
 
   const messages = <>{error && <ErrorNotice message={error} />}{notice && <p role="status" className="text-sm">{notice}</p>}</>;
-  const leave = async () => { await signOut(auth); choose("signin"); };
-  if (session?.member && user) return <Workspace member={session.member} user={user} leave={leave} />;
+  const leave = async () => {
+    if (identity.current !== owner || auth.currentUser?.uid !== owner.uid) return;
+    await signOut(auth);
+    const current = identity.current;
+    if (!auth.currentUser && (current === owner || (current.uid === null && current.generation === owner.generation + 1))) {
+      choose("signin", current);
+    }
+  };
+  if (user && session?.user.uid === user.uid && session.member) {
+    return <Workspace key={user.uid} member={session.member} user={user} leave={leave}
+      ownsAccount={() => identity.current === owner && auth.currentUser?.uid === user.uid} />;
+  }
 
   if (user && !session) return <AccountCard title="Workspace unavailable" description="Reload Close Book or sign out and try again.">
     <div className="grid gap-4">{messages}<Button variant="outline" onClick={() => void leave()}>Sign out</Button></div>
@@ -118,16 +160,19 @@ export function Entry() {
 
   if (session && user && !session.user.verified) return <AccountCard title="Verify your email" description={`Open the verification link sent to ${user.email}. Then return here and continue.`}>
     <div className="grid gap-4">{messages}
-      <Button disabled={pending} onClick={() => void perform(async () => {
+      <Button disabled={pending} onClick={() => void perform(async isCurrent => {
         await user.reload();
+        if (!isCurrent()) return;
         await user.getIdToken(true);
+        if (!isCurrent()) return;
         const next = await api<Session>("/api/session", user);
-        setSession(next);
+        if (!isCurrent()) return;
+        setSessionState(entry => entry.owner === owner ? { ...entry, state: authorizeSession(entry.state, next) } : entry);
         if (!next.user.verified) setNotice("Your address is still unverified. Open the link in your inbox.");
       })}>I verified my email</Button>
-      <Button disabled={pending} variant="outline" onClick={() => void perform(async () => {
+      <Button disabled={pending} variant="outline" onClick={() => void perform(async isCurrent => {
         await api("/api/session", user, { action: "verify" });
-        setNotice("Verification email requested. Check your inbox.");
+        if (isCurrent()) setNotice("Verification email requested. Check your inbox.");
       })}>Resend verification email</Button>
       <Button disabled={pending} variant="ghost" onClick={() => void leave()}>Sign out</Button>
     </div>
@@ -138,13 +183,15 @@ export function Entry() {
     <form className="grid gap-4" onSubmit={event => {
       event.preventDefault();
       const values = new FormData(event.currentTarget);
-      void perform(async () => {
+      void perform(async isCurrent => {
         const name = values.get("name");
         const { member } = invite
           ? await api<{ member: Member }>("/api/close/invitations/accept", user, { token: invite, name })
           : await api<{ member: Member }>("/api/session", user, { action: "create", workspace: values.get("workspace"), name });
+        if (!isCurrent()) return;
         if (invite) history.replaceState(null, "", location.pathname + location.search);
-        setSession({ ...session, member });
+        setSessionState(entry => entry.owner === owner
+          ? { ...entry, state: authorizeSession(entry.state, { ...session, member }) } : entry);
       });
     }}>
       {messages}

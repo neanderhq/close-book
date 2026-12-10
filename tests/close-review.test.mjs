@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { setImmediate } from "node:timers/promises";
 import ts from "typescript";
 
 const task = {
@@ -141,6 +142,7 @@ export const publicError = error => { throw error; };
 export async function api(path, user, data) {
   if (path === "/api/close/dashboard") return { periods: [] };
   reviewRender.requests.push({ path, data });
+  if (path === "/api/close/tasks/task/evidence/evidence") return reviewRender.evidence;
   return reviewRender.state[4];
 }
 
@@ -150,7 +152,7 @@ function findElement(element, predicate) {
   return predicate(element) ? element : findElement(element.props.children, predicate);
 }
 
-test("review confirmations send the submission displayed when each dialog opened", async () => {
+test("workspace actions stay bound to their captured submission or account", async t => {
   const workspace = new URL("../app/ui/workspace.tsx", import.meta.url);
   const hooks = registerHooks({
     resolve(specifier, context, nextResolve) {
@@ -188,7 +190,7 @@ test("review confirmations send the submission displayed when each dialog opened
       reviewRender = { state, index: 0, requests: [] };
       const render = () => {
         reviewRender.index = 0;
-        return Workspace({ member: { uid: "reviewer", role: "reviewer", workspace: "Close" }, user: {} });
+        return Workspace({ member: { uid: "reviewer", role: "reviewer", workspace: "Close" }, user: {}, ownsAccount: () => true });
       };
       const open = findElement(render(), element => element.type === "Button" && [element.props.children].flat().includes(button));
       assert.ok(open);
@@ -208,6 +210,27 @@ test("review confirmations send the submission displayed when each dialog opened
         data: { action, submissionId: initialTask.submission_id, ...(action === "return" ? { note: data.get("note") } : {}) },
       }]);
     }
+
+    await t.test("an authorized response cannot start a download after the active account changes", async t => {
+      const state = [{ view: "periods", period: null, task: initialTask.id }];
+      state[4] = { ...initialTask, files: [{ id: "evidence", name: "Evidence.csv", size: 12 }] };
+      state[7] = false;
+      const response = Promise.withResolvers();
+      reviewRender = { state, index: 0, requests: [], evidence: response.promise };
+      const auth = { currentUser: { uid: "reviewer" } };
+      const user = auth.currentUser;
+      const view = Workspace({ member: { uid: user.uid, role: "reviewer", workspace: "Close" }, user,
+        ownsAccount: () => auth.currentUser.uid === user.uid });
+      const link = findElement(view, element => element.type === "EvidenceLink");
+      assert.ok(link);
+      const createDownloadUrl = t.mock.method(URL, "createObjectURL");
+      link.props.onClick();
+      assert.equal(reviewRender.requests[0].path, "/api/close/tasks/task/evidence/evidence");
+      auth.currentUser = { uid: "different" };
+      response.resolve(new Blob(["example data"]));
+      await setImmediate();
+      assert.equal(createDownloadUrl.mock.callCount(), 0);
+    });
   } finally {
     reviewRender = undefined;
     hooks.deregister();
