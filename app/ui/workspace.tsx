@@ -25,7 +25,7 @@ type Team = {
 };
 type Route = { view: "periods" | "team"; period: string | null; task: string | null };
 type Dialog = "start" | "add" | "assign" | "close" | "blocker" | "return" | "approve" | "invite";
-type FocusedDialog = { kind: Dialog; trigger: HTMLElement | null };
+type FocusedDialog = { kind: Dialog; trigger: HTMLElement | null; submissionId?: string };
 type ReminderFeedback = { kind: "saving" } | { kind: "success" | "error"; message: string };
 const prefix = "/api/close/";
 const emptyRoute: Route = { view: "periods", period: null, task: null };
@@ -141,7 +141,7 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
   }
 
   function show(kind: Dialog, event: MouseEvent<HTMLElement>) {
-    setDialog({ kind, trigger: event.currentTarget });
+    setDialog({ kind, trigger: event.currentTarget, submissionId: currentTask?.submission_id ?? undefined });
   }
 
   async function operation(work: () => Promise<void>) {
@@ -398,12 +398,12 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
         </ActionDialog>}
         {dialog?.kind === "return" && dialogProps && <ActionDialog {...dialogProps} title="Request changes"
           description="Return this task to the preparer with the changes you need." action="Return to preparer"
-          submit={data => change({ action: "return", note: data.get("note") })}>
+          submit={data => change({ action: "return", note: data.get("note"), submissionId: dialog.submissionId })}>
           <div className="grid gap-2"><Label htmlFor="review-note">Review note</Label><Textarea id="review-note" name="note" required maxLength={1000} /></div>
         </ActionDialog>}
         {dialog?.kind === "approve" && dialogProps && <ActionDialog {...dialogProps} title="Sign off this task?"
           description="Close Book records your name and the time with the task’s evidence." action="Confirm sign-off"
-          submit={() => change({ action: "approve" })} />}
+          submit={() => change({ action: "approve", submissionId: dialog.submissionId })} />}
         {dialog?.kind === "invite" && dialogProps && <InviteForm {...dialogProps} save={async data => {
           const result = await api<{ delivery: string }>(prefix + "invitations", user, data);
           setTeam(await api<Team>(prefix + "team", user));
