@@ -141,6 +141,48 @@ async function openTask(page, title) {
   await heading(page, title).waitFor();
 }
 
+async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title) {
+  const context = await browser.newContext();
+  const resume = Promise.withResolvers();
+  try {
+    const page = await visit(context);
+    const signIn = async (email) => {
+      await heading(page, "Sign in").waitFor();
+      await page.getByLabel("Email", { exact: true }).fill(email);
+      await page.getByLabel("Password", { exact: true }).fill(password);
+      await button(page, "Sign in").click();
+    };
+    await page.goto(taskUrl);
+    await signIn(recipient.reviewer);
+    await heading(page, title).waitFor();
+    const url = origin + "/api/close/" + evidencePath;
+    const authorized = Promise.withResolvers();
+    await page.route(url, async (route) => {
+      const response = await route.fetch();
+      authorized.resolve(response.status());
+      await resume.promise;
+      await route.fulfill({ response });
+    });
+    await page.getByRole("button", { name: /Cash support\.csv/ }).click();
+    assert.equal(await authorized.promise, 200);
+    await button(page, "Sign out").click();
+    await signIn(recipient.other);
+    await button(page, "Sign out").waitFor();
+    await expect(page.getByRole("button", { name: /Cash support\.csv/ })).toHaveCount(0);
+    const delivered = page.waitForResponse(url);
+    const download = page.waitForEvent("download", { timeout: 750 }).then(() => true, error => {
+      if (error.name !== "TimeoutError") throw error;
+      return false;
+    });
+    resume.resolve();
+    await (await delivered).finished();
+    assert.equal(await download, false, "The previous account's response must not create a download");
+  } finally {
+    resume.resolve();
+    await context.close();
+  }
+}
+
 async function checkAPI(path, token, expected, data) {
   const response = await fetch(origin + "/api/close/" + path, { method: data ? "POST" : "GET",
     headers: { ...(token ? { authorization: "Bearer " + token } : {}), "content-type": "application/json" }, body: data ? JSON.stringify(data) : undefined });
@@ -298,6 +340,7 @@ try {
   const reviewLink = await mail(recipient.reviewer, /^Close Book reminder:/, beforeReminders);
   await reviewer.goto(reviewLink.url);
   await heading(reviewer, title).waitFor();
+  await verifyEvidenceAccountSwitch(browser, reviewLink.url, evidencePath, title);
   await activate(reviewer, "Request changes");
   await reviewer.getByLabel("Review note").fill("Include the month-end total.");
   await inspect(reviewer, "05-review-dialog");
