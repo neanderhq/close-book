@@ -107,6 +107,18 @@ async function mountEntry() {
 
 const workspaceIn = tree => findElement(tree, element => element.type === "Workspace");
 
+test("Entry immediately revokes workspace download authority when Firebase changes accounts", async () => {
+  const entry = await mountEntry();
+  entry.emit(first).resolve(firstSession);
+  await setImmediate();
+  const workspace = workspaceIn(entry.render());
+  assert.equal(workspace.props.ownsAccount(), true);
+
+  entry.setCurrentUser(second);
+  assert.equal(workspaceIn(entry.render()).props.user.uid, first.uid);
+  assert.equal(workspace.props.ownsAccount(), false);
+});
+
 test("Entry ignores a stale workspace sign-out before the token listener observes an account switch", async () => {
   const entry = await mountEntry();
   entry.emit(first).resolve(firstSession);
