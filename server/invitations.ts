@@ -23,6 +23,8 @@ export async function invite(member: Member, value: unknown) {
   const link = new URL("/", origin());
   link.hash = new URLSearchParams({ invite: token }).toString();
   const reservation = await transaction(async client => {
+    // The budget statement needs a fresh snapshot after the advisory lock wait.
+    await client.query("set transaction isolation level read committed");
     await client.query("select id from workspaces where id=$1 for update", [member.workspace_id]);
     if (await one(client, "select uid from members where workspace_id=$1 and email=$2", [member.workspace_id, input.email])) {
       throw new Problem(409, "This person is already in the workspace.");
@@ -31,13 +33,21 @@ export async function invite(member: Member, value: unknown) {
       and superseded_at is null and expires_at>now()`, [member.workspace_id, input.email])) {
       throw new Problem(409, "This address already has an active invitation.");
     }
-    const pending = await one<{ count: number }>(client,
-      "select count(*)::int as count from invites where workspace_id=$1 and expires_at>now()+interval '6 days 23 hours'",
-      [member.workspace_id]);
-    if (pending.count >= 30) throw new Problem(429, "You have sent the hourly invitation limit.");
-    return one<{ id: string }>(client, `insert into invites(workspace_id,email,role,token_hash,expires_at)
-      values ($1,$2,$3,$4,now()+interval '7 days') returning id`,
+    // Serialize the shared budget check and reservation across workspaces.
+    await client.query("select pg_advisory_xact_lock(71701, 1)");
+    // Use a fixed elapsed lifetime so expiry can also recover the reservation time.
+    const reserved = await one<{ id: string }>(client, `insert into invites(workspace_id,email,role,token_hash,expires_at)
+      select $1::uuid,$2::text,$3::text,$4::bytea,statement_timestamp()+interval '168 hours'
+      from (
+        select count(*) as deployment_total,
+          count(*) filter (where workspace_id=$1) as workspace_total,
+          count(*) filter (where email=$2) as destination_total
+        from invites where expires_at-interval '168 hours'>statement_timestamp()-interval '1 hour'
+      ) as budget
+      where deployment_total<60 and workspace_total<30 and destination_total<3 returning id`,
       [member.workspace_id, input.email, input.role, createHash("sha256").update(token).digest()]);
+    if (!reserved) throw new Problem(429, "You have sent the hourly invitation limit.");
+    return reserved;
   });
   let delivery = "accepted";
   try {
