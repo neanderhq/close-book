@@ -19,8 +19,12 @@ const taskInput = z.object({
 const allowed = "(($3='controller') or t.owner_id=$4 or t.reviewer_id=$4)";
 const locked = "This close period is already closed.";
 const noTask = "This task is unavailable.";
+const submitted = "Submitted for review";
+// The submission activity is inserted in the same locked transaction as the status change.
+const submissionId = `case when t.status='review' then (select a.id::text from activity a
+  where a.task_id=t.id and a.action='${submitted}' order by a.id desc limit 1) end as submission_id`;
 const taskFields = `t.id,t.period_id,t.title,t.description,t.area,t.due_on::text,t.status,t.blocker,t.owner_id,t.reviewer_id,
-  t.signed_at,s.name as signed_by,t.updated_at,o.name as owner,r.name as reviewer`;
+  t.signed_at,s.name as signed_by,t.updated_at,o.name as owner,r.name as reviewer,${submissionId}`;
 const peopleJoins = `left join members o on o.uid=t.owner_id left join members r on r.uid=t.reviewer_id
   left join members s on s.uid=t.signed_by`;
 const periodFields = `p.id,p.month::text,p.closed_at, count(t.id)::int as total,
@@ -76,23 +80,32 @@ export async function lockPeriod(client: PoolClient, member: Member, id: string)
   return row;
 }
 
-type EditTask = Pick<Task, "id" | "period_id" | "status" | "owner_id" | "reviewer_id" | "blocker" | "updated_at">;
+type EditTask = Pick<Task, "id" | "period_id" | "status" | "owner_id" | "reviewer_id" | "blocker" | "submission_id">;
 export async function lockTask(client: PoolClient, member: Member, id: string) {
   const args = [member.workspace_id, id, member.role, member.uid];
   const access = await one<{ period_id: string }>(client, `select t.period_id from tasks t
     where t.workspace_id=$1 and t.id=$2 and ${allowed}`, args);
   if (!access) throw new Problem(404, noTask);
   await lockPeriod(client, member, access.period_id);
-  const task = await one<EditTask>(client, `select t.* from tasks t where t.workspace_id=$1 and t.id=$2 and ${allowed}`, args);
+  const task = await one<EditTask>(client, `select t.*,${submissionId} from tasks t where t.workspace_id=$1 and t.id=$2 and ${allowed}`, args);
   if (!task) throw new Problem(404, noTask);
   return task;
 }
 
-function checkPreparing(task: EditTask) {
+export async function checkTaskPreparer(member: Member, id: string) {
+  const task = await one<Pick<EditTask, "owner_id" | "status"> & { closed_at: string | null }>(db(),
+    `select t.owner_id,t.status,p.closed_at from tasks t join periods p on p.id=t.period_id
+    where t.workspace_id=$1 and t.id=$2 and ${allowed}`, [member.workspace_id, id, member.role, member.uid]);
+  if (!task) throw new Problem(404, noTask);
+  if (task.closed_at) throw new Problem(409, locked);
+  checkPreparer(member, task);
+}
+
+function checkPreparing(task: Pick<EditTask, "status">) {
   if (task.status !== "open" && task.status !== "changes") throw new Problem(409, "This task is no longer in preparation.");
 }
 
-export function checkPreparer(member: Member, task: EditTask) {
+export function checkPreparer(member: Member, task: Pick<EditTask, "owner_id" | "status">) {
   if (member.role !== "preparer" || task.owner_id !== member.uid) {
     throw new Problem(403, "Only this task’s preparer can do that.");
   }
@@ -159,8 +172,8 @@ const change = z.discriminatedUnion("action", [
   z.object({ action: z.literal("assign"), ...assignment }),
   z.object({ action: z.literal("blocker"), note: note.nullable() }),
   z.object({ action: z.literal("submit") }),
-  z.object({ action: z.literal("return"), note }),
-  z.object({ action: z.literal("approve") }),
+  z.object({ action: z.literal("return"), note, submissionId: z.string().optional() }),
+  z.object({ action: z.literal("approve"), submissionId: z.string().optional() }),
 ]);
 
 export async function changeTask(member: Member, id: string, value: unknown) {
@@ -188,10 +201,13 @@ export async function changeTask(member: Member, id: string, value: unknown) {
         throw new Problem(409, "Upload supporting evidence before submitting.");
       }
       await client.query("update tasks set status='review',updated_at=clock_timestamp() where id=$1", [id]);
-      await log("Submitted for review");
+      await log(submitted);
     } else {
       if (member.role !== "reviewer" || member.uid !== task.reviewer_id) throw new Problem(403, "Only this task’s reviewer can do that.");
       if (task.status !== "review") throw new Problem(409, "The preparer must submit this task for review.");
+      if (!task.submission_id || input.submissionId !== task.submission_id) {
+        throw new Problem(409, "This submission has changed. Refresh the task before reviewing it.");
+      }
       if (input.action === "return") {
         await client.query("update tasks set status='changes',updated_at=clock_timestamp() where id=$1", [id]);
         await log("Changes requested", input.note);
