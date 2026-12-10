@@ -59,6 +59,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   const refresh = new Map();
   const issued = new Map();
   const objects = new Map();
+  const uploadStarts = [];
   const uploads = new Map();
   const messages = [];
   const accountRequests = [];
@@ -221,6 +222,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
           assert.equal(metadata.cacheControl, "private, no-store");
           const session = randomUUID();
           uploads.set(session, name);
+          uploadStarts.push(name);
           return send(response, 200, {}, { location: `http://${request.headers.host}${path.pathname}?upload_id=${session}` });
         }
         const data = unpackUpload(request, await bytes(request));
@@ -295,7 +297,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
     STORAGE_EMULATOR_HOST: new URL("/storage/v1", binding).href,
   };
   return {
-    environment, accountRequests, messages, objects, seededPassword, createUser,
+    environment, accountRequests, messages, objects, uploadStarts, seededPassword, createUser,
     get schedule() { return schedule; },
     failNextSend: result => { nextSend = result; },
     pauseNextUpload() {
