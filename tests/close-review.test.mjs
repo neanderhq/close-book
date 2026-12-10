@@ -8,7 +8,7 @@ const task = {
   id: "task", period_id: "period", status: "open", blocker: null,
   owner_id: "preparer", reviewer_id: "reviewer", signed_at: null, signed_by: null,
 };
-const events = [];
+const events = Array.from({length:8}, (_,index) => ({ id:String(index+1), task_id:"other-task", action:"Updated task" }));
 let periodLocked = false;
 
 // Use an in-memory database double so the regression needs no running services.
@@ -23,10 +23,11 @@ const client = {
     } else if (sql.includes("from tasks t") && sql.includes("submission_id")) {
       if (sql.startsWith("select t.*")) assert.ok(periodLocked);
       const query = sql.replace(/\s+/g, " ");
-      assert.match(query, /\(select id::text from activity where task_id=t\.id and action='Submitted for review' order by id desc limit 1\) end as submission_id/);
+      assert.match(query, /\(select a\.id::text from activity a where a\.task_id=t\.id and a\.action='Submitted for review' order by a\.id desc limit 1\) end as submission_id/);
       assert.match(query, /where t\.workspace_id=\$1 and t\.id=\$2\b/);
       assert.equal(values[1], task.id);
-      const submission = events.find(event => event.task_id === values[1] && event.action === "Submitted for review");
+      const submission = events.filter(event => event.task_id === values[1] && event.action === "Submitted for review")
+        .sort((a,b) => Number(b.id) - Number(a.id))[0];
       rows = [{ ...task, submission_id: task.status === "review" ? submission?.id ?? null : null }];
     } else if (sql.startsWith("select * from activity")) {
       rows = structuredClone(events.filter(event => event.task_id === values[0]));
@@ -83,11 +84,11 @@ test("review decisions are bound to the current submission", async () => {
     const preparer = { uid: "preparer", role: "preparer", workspace_id: "workspace" };
     const reviewer = { uid: "reviewer", role: "reviewer", workspace_id: "workspace" };
     const first = await changeTask(preparer, task.id, { action: "submit" });
-    assert.ok(first.submission_id);
+    assert.equal(first.submission_id,"9");
     await changeTask(reviewer, task.id, { action: "return", note: "Please update the evidence.", submissionId: first.submission_id });
     const current = await changeTask(preparer, task.id, { action: "submit" });
     assert.equal(current.status, "review");
-    assert.ok(current.submission_id);
+    assert.equal(current.submission_id,"11");
     assert.notEqual(current.submission_id, first.submission_id);
 
     events.unshift({ id: String(events.length + 1), task_id: "other-task", action: "Submitted for review" });

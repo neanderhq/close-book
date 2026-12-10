@@ -21,8 +21,8 @@ const locked = "This close period is already closed.";
 const noTask = "This task is unavailable.";
 const submitted = "Submitted for review";
 // The submission activity is inserted in the same locked transaction as the status change.
-const submissionId = `case when t.status='review' then (select id::text from activity
-  where task_id=t.id and action='${submitted}' order by id desc limit 1) end as submission_id`;
+const submissionId = `case when t.status='review' then (select a.id::text from activity a
+  where a.task_id=t.id and a.action='${submitted}' order by a.id desc limit 1) end as submission_id`;
 const taskFields = `t.id,t.period_id,t.title,t.description,t.area,t.due_on::text,t.status,t.blocker,t.owner_id,t.reviewer_id,
   t.signed_at,s.name as signed_by,t.updated_at,o.name as owner,r.name as reviewer,${submissionId}`;
 const peopleJoins = `left join members o on o.uid=t.owner_id left join members r on r.uid=t.reviewer_id
@@ -92,11 +92,20 @@ export async function lockTask(client: PoolClient, member: Member, id: string) {
   return task;
 }
 
-function checkPreparing(task: EditTask) {
+export async function checkTaskPreparer(member: Member, id: string) {
+  const task = await one<Pick<EditTask, "owner_id" | "status"> & { closed_at: string | null }>(db(),
+    `select t.owner_id,t.status,p.closed_at from tasks t join periods p on p.id=t.period_id
+    where t.workspace_id=$1 and t.id=$2 and ${allowed}`, [member.workspace_id, id, member.role, member.uid]);
+  if (!task) throw new Problem(404, noTask);
+  if (task.closed_at) throw new Problem(409, locked);
+  checkPreparer(member, task);
+}
+
+function checkPreparing(task: Pick<EditTask, "status">) {
   if (task.status !== "open" && task.status !== "changes") throw new Problem(409, "This task is no longer in preparation.");
 }
 
-export function checkPreparer(member: Member, task: EditTask) {
+export function checkPreparer(member: Member, task: Pick<EditTask, "owner_id" | "status">) {
   if (member.role !== "preparer" || task.owner_id !== member.uid) {
     throw new Problem(403, "Only this task’s preparer can do that.");
   }
