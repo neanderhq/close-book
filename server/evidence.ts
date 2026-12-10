@@ -3,6 +3,7 @@ import { Storage } from "@google-cloud/storage";
 import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { Member } from "./auth";
+import { origin } from "./config";
 import { checkPreparer, checkTaskPreparer, event, getTask, lockTask } from "./close";
 import { db, one, transaction } from "./db";
 import { Problem, readBytes } from "./http";
@@ -26,7 +27,11 @@ type PendingUpload = { id: string; task_id: string; upload_session: string };
 async function discardUpload(client: PoolClient, member: Member, pending: PendingUpload) {
   // Cancel before releasing quota. A delayed write cannot finish after cancellation.
   const uri = new URL(pending.upload_session);
-  if (uri.origin !== "https://storage.googleapis.com" || !uri.pathname.startsWith("/upload/storage/v1/")) {
+  const emulator = process.env.STORAGE_EMULATOR_HOST;
+  const app = emulator ? new URL(origin()) : undefined;
+  const fixture = emulator && app?.protocol === "http:" && ["127.0.0.1", "localhost", "[::1]"].includes(app.hostname);
+  const providerOrigin = fixture ? new URL(emulator).origin : "https://storage.googleapis.com";
+  if (uri.origin !== providerOrigin || !uri.pathname.startsWith("/upload/storage/v1/")) {
     throw new Error("Unexpected evidence storage endpoint.");
   }
   const canceled = await fetch(uri, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(storageTimeout) });

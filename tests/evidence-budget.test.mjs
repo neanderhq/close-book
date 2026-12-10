@@ -10,6 +10,7 @@ export class Problem extends Error {
   }
 }
 export const readBytes = async request => Buffer.from(await request.arrayBuffer());
+export const origin = () => "http://127.0.0.1:3000";
 export const lockTask = async (_client, member, id) => {
   const task = fixture.tasks[id];
   assert.equal(member.workspace_id, task.workspace_id);
@@ -108,7 +109,7 @@ test("parallel evidence admissions share both limits across periods only within 
   const subject = new URL("../server/evidence.ts", import.meta.url).href;
   const hooks = registerHooks({
     resolve(specifier, context, next) {
-      if (context.parentURL === subject && ["@google-cloud/storage", "./close", "./db", "./http"].includes(specifier)) {
+      if (context.parentURL === subject && ["@google-cloud/storage", "./close", "./config", "./db", "./http"].includes(specifier)) {
         return { url: import.meta.url, shortCircuit: true };
       }
       return next(specifier, context);
