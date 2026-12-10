@@ -1,11 +1,14 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { admitAccountMail } from '../server/account-mail-limits.ts';
+import { admitAccountMail, resetSource } from '../server/account-mail-limits.ts';
 
 function rateLimits(entries) {
   let rows = new Map(entries);
   let savepoint;
   return {
+    resetMinute() {
+      rows.delete('account-email-budget:reset');
+    },
     async query(sql, [key, limit = 1] = []) {
       if (sql.startsWith('savepoint ')) {
         savepoint = new Map(rows);
@@ -38,4 +41,15 @@ test('reset admission preserves the verification budget', async () => {
   assert.equal(await admitAccountMail(client, 'reset', 'first-recipient', 'other-source'), true);
   assert.equal(await admitAccountMail(client, 'reset', 'second-recipient', 'other-source'), false);
   assert.equal(await admitAccountMail(client, 'verify', 'verification-recipient', 'source'), true);
+  client.resetMinute();
+  assert.equal(await admitAccountMail(client, 'reset', 'second-recipient', 'other-source'), true);
+});
+
+test('a missing trusted peer uses independent recipient cooldowns', async () => {
+  const headers = new Headers({ 'x-forwarded-for': '192.0.2.10, 192.0.2.20' });
+  assert.equal(resetSource(headers, ''), undefined);
+  assert.equal(resetSource(headers, 'x-forwarded-for'), undefined);
+  const client = rateLimits([['first-recipient', 1]]);
+  assert.equal(await admitAccountMail(client, 'reset', 'first-recipient'), false);
+  assert.equal(await admitAccountMail(client, 'reset', 'second-recipient'), true);
 });

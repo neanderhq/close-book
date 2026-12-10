@@ -23,11 +23,11 @@ export async function createWorkspace(identity: Actor, data: unknown) {
   });
 }
 
-export async function accountMail(purpose: "verify" | "reset", recipient: string, source = "unknown") {
+export async function accountMail(purpose: "verify" | "reset", recipient: string, source?: string) {
   if (!allowedRecipient(recipient)) return;
   const key = secret("account-email");
   const recipientKey = createHmac("sha256", key).update(purpose + ":" + recipient).digest("hex");
-  const sourceKey = "account-email-source:" + createHmac("sha256", key).update(source).digest("hex");
+  const sourceKey = source && "account-email-source:" + createHmac("sha256", key).update(source).digest("hex");
   const admitted = await transaction(client => admitAccountMail(client, purpose, recipientKey, sourceKey));
   if (!admitted) return;
   const code = await managedAccountCode(purpose, recipient);
