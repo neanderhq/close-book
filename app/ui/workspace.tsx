@@ -42,7 +42,9 @@ function urlRoute(): Route {
   return { view: query.get("view") === "team" ? "team" : "periods", period: id("period"), task: id("task") };
 }
 
-export function Workspace({ member, user, leave }: { member: Member; user: User; leave: () => Promise<void> }) {
+export function Workspace({ member, user, leave, ownsAccount }: {
+  member: Member; user: User; leave: () => Promise<void>; ownsAccount: () => boolean;
+}) {
   const [route, setRoute] = useState(emptyRoute);
   const [dashboard, setDashboard] = useState<Dashboard>();
   const [team, setTeam] = useState<Team>();
@@ -185,11 +187,12 @@ export function Workspace({ member, user, leave }: { member: Member; user: User;
   }
 
   async function download(id: string, name: string) {
-    if (!currentTask) return;
+    if (!currentTask || !ownsAccount()) return;
     await operation(async () => {
       const blob = await api<Blob>(prefix + "tasks/" + currentTask.id + "/evidence/" + id, user, undefined, {
         headers: { accept: "application/octet-stream" },
       });
+      if (!ownsAccount()) return;
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
