@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { Storage } from "@google-cloud/storage";
 import { z } from "zod";
 import type { Member } from "./auth";
-import { checkPreparer, event, getTask, lockTask } from "./close";
+import { checkPreparer, checkTaskPreparer, event, getTask, lockTask } from "./close";
 import { db, one, transaction } from "./db";
 import { Problem, readBytes } from "./http";
 
@@ -23,6 +23,7 @@ export async function uploadEvidence(member: Member, taskId: string, request: Re
   catch { throw new Problem(400, "Choose a file with a valid name."); }
   const name = z.string().trim().min(1).max(160).regex(/^[^\p{C}/\\]+\.(pdf|csv|txt|png|jpe?g)$/iu,
     "Choose a PDF, CSV, text, PNG or JPEG file with a valid name.").parse(proposed);
+  await checkTaskPreparer(member, taskId);
   const id = randomUUID();
   const bytes = await readBytes(request, maxSize);
   if (!bytes.length) throw new Problem(400, "The file is empty.");
