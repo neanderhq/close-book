@@ -1,8 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { Storage } from "@google-cloud/storage";
+import type { PoolClient } from "pg";
 import { z } from "zod";
 import type { Member } from "./auth";
-import { checkPreparer, event, getTask, lockTask } from "./close";
+import { checkPreparer, checkTaskPreparer, event, getTask, lockTask } from "./close";
 import { db, one, transaction } from "./db";
 import { Problem, readBytes } from "./http";
 
@@ -10,13 +11,44 @@ let storage: Storage | undefined;
 const maxSize = 5 * 1024 * 1024;
 const maxWorkspaceBytes = 1024 * 1024 * 1024;
 const maxWorkspaceObjects = 1000;
+const storageTimeout = 7000;
 const objectKey = (workspace: string, task: string, evidence: string) => `evidence/${workspace}/${task}/${evidence}`;
 
 function file(member: Member, taskId: string, id: string) {
   const name = process.env.NEANDER_STORAGE_BUCKET;
   if (!name) throw new Problem(503, "Private evidence storage is unavailable.");
-  storage ??= new Storage({ retryOptions: { autoRetry: false } });
+  storage ??= new Storage({ timeout: storageTimeout, retryOptions: { autoRetry: false } });
   return storage.bucket(name).file(objectKey(member.workspace_id, taskId, id));
+}
+
+type PendingUpload = { id: string; task_id: string; upload_session: string };
+
+async function discardUpload(client: PoolClient, member: Member, pending: PendingUpload) {
+  // Cancel before releasing quota. A delayed write cannot finish after cancellation.
+  const uri = new URL(pending.upload_session);
+  if (uri.origin !== "https://storage.googleapis.com" || !uri.pathname.startsWith("/upload/storage/v1/")) {
+    throw new Error("Unexpected evidence storage endpoint.");
+  }
+  const canceled = await fetch(uri, { method: "DELETE", redirect: "error", signal: AbortSignal.timeout(storageTimeout) });
+  const object = file(member, pending.task_id, pending.id);
+  if (![404, 410, 499].includes(canceled.status)) {
+    // A completed session can no longer write. Keep tracking other uncertain outcomes.
+    const [exists] = await object.exists();
+    if (!exists) return;
+  }
+  await object.delete({ ignoreNotFound: true });
+  await client.query("delete from evidence where id=$1 and name=''", [pending.id]);
+}
+
+async function reconcileUpload(member: Member, id?: string) {
+  await transaction(async client => {
+    const pending = await one<PendingUpload>(client, `select e.id,e.task_id,e.upload_session
+      from evidence e join tasks t on t.id=e.task_id where t.workspace_id=$1
+      and e.name='' and e.upload_session is not null
+      and (e.id=$2 or ($2::uuid is null and e.uploaded_at < now() - interval '1 minute'))
+      order by e.uploaded_at,e.id limit 1 for update of e skip locked`, [member.workspace_id, id ?? null]);
+    if (pending) await discardUpload(client, member, pending);
+  });
 }
 
 export async function uploadEvidence(member: Member, taskId: string, request: Request) {
@@ -25,15 +57,14 @@ export async function uploadEvidence(member: Member, taskId: string, request: Re
   catch { throw new Problem(400, "Choose a file with a valid name."); }
   const name = z.string().trim().min(1).max(160).regex(/^[^\p{C}/\\]+\.(pdf|csv|txt|png|jpe?g)$/iu,
     "Choose a PDF, CSV, text, PNG or JPEG file with a valid name.").parse(proposed);
+  await checkTaskPreparer(member, taskId);
   const id = randomUUID();
   const bytes = await readBytes(request, maxSize);
   if (!bytes.length) throw new Problem(400, "The file is empty.");
+  await reconcileUpload(member).catch(() => undefined);
   const object = file(member, taskId, id);
-  let reserved = false;
-  let writing = false;
-  let saved = false;
   try {
-    await transaction(async client => {
+    const uri = await transaction(async client => {
       const task = await lockTask(client, member, taskId);
       checkPreparer(member, task);
       await client.query("select pg_advisory_xact_lock(hashtextextended($1, 71702))", [member.workspace_id]);
@@ -45,29 +76,25 @@ export async function uploadEvidence(member: Member, taskId: string, request: Re
       if (usage.task_count >= 10) throw new Problem(409, "This task already has 10 files.");
       if (usage.full) throw new Problem(409, "This workspace has reached its evidence storage limit.");
 
-      // An empty name marks a reservation and is excluded from attachment reads.
-      await client.query("insert into evidence(id,task_id,name,size,uploaded_by) values ($1,$2,'',$3,$4)",
-        [id, taskId, bytes.length, member.uid]);
-      reserved = true;
+      const [uploadSession] = await object.createResumableUpload({
+        metadata: { contentType: "application/octet-stream", cacheControl: "private, no-store" },
+        preconditionOpts: { ifGenerationMatch: 0 },
+      });
+      // Persist the session before sending bytes so an interrupted write can be canceled.
+      await client.query("insert into evidence(id,task_id,name,size,uploaded_by,upload_session) values ($1,$2,'',$3,$4,$5)",
+        [id, taskId, bytes.length, member.uid, uploadSession]);
+      return uploadSession;
     });
     await transaction(async client => {
       const task = await lockTask(client, member, taskId);
       checkPreparer(member, task);
-      await client.query("update evidence set name=$2 where id=$1", [id, name]);
-      writing = true;
-      await object.save(bytes, { resumable: false, contentType: "application/octet-stream", timeout: 7000,
-        metadata: { cacheControl: "private, no-store" }, preconditionOpts: { ifGenerationMatch: 0 } });
-      saved = true;
+      const finalized = await client.query("update evidence set name=$2,upload_session=null where id=$1 and name=''", [id, name]);
+      if (!finalized.rowCount) throw new Problem(409, "This upload expired. Choose the file again.");
+      await object.save(bytes, { uri, resumable: true, timeout: storageTimeout });
       await event(client, task.period_id, taskId, member, "Evidence uploaded", name);
     });
   } catch (error) {
-    if (reserved) await transaction(async client => {
-      // Wait for any ambiguous finalization before deciding whether to remove the object.
-      if (!await one(client, "select id from evidence where id=$1 and name='' for update", [id])) return;
-      // For an unacknowledged save, a missing object can still arrive after cleanup.
-      if (writing) await object.delete({ ignoreNotFound: saved });
-      await client.query("delete from evidence where id=$1", [id]);
-    }).catch(() => undefined);
+    await reconcileUpload(member, id).catch(() => undefined);
     throw error;
   }
   return getTask(member, taskId);

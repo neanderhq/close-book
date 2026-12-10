@@ -88,11 +88,20 @@ export async function lockTask(client: PoolClient, member: Member, id: string) {
   return task;
 }
 
-function checkPreparing(task: EditTask) {
+export async function checkTaskPreparer(member: Member, id: string) {
+  const task = await one<Pick<EditTask, "owner_id" | "status"> & { closed_at: string | null }>(db(),
+    `select t.owner_id,t.status,p.closed_at from tasks t join periods p on p.id=t.period_id
+    where t.workspace_id=$1 and t.id=$2 and ${allowed}`, [member.workspace_id, id, member.role, member.uid]);
+  if (!task) throw new Problem(404, noTask);
+  if (task.closed_at) throw new Problem(409, locked);
+  checkPreparer(member, task);
+}
+
+function checkPreparing(task: Pick<EditTask, "status">) {
   if (task.status !== "open" && task.status !== "changes") throw new Problem(409, "This task is no longer in preparation.");
 }
 
-export function checkPreparer(member: Member, task: EditTask) {
+export function checkPreparer(member: Member, task: Pick<EditTask, "owner_id" | "status">) {
   if (member.role !== "preparer" || task.owner_id !== member.uid) {
     throw new Problem(403, "Only this task’s preparer can do that.");
   }
