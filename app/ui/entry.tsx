@@ -150,7 +150,8 @@ export function Entry() {
     }
   };
   if (user && session?.user.uid === user.uid && session.member) {
-    return <Workspace key={user.uid} member={session.member} user={user} leave={leave} />;
+    return <Workspace key={user.uid} member={session.member} user={user} leave={leave}
+      ownsAccount={() => identity.current === owner} />;
   }
 
   if (user && !session) return <AccountCard title="Workspace unavailable" description="Reload Close Book or sign out and try again.">
