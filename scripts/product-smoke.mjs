@@ -147,7 +147,7 @@ async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title
   try {
     const page = await visit(context);
     const signIn = async (email) => {
-      await heading(page, "Sign in").waitFor();
+      await heading(page, "Welcome back").waitFor();
       await page.getByLabel("Email", { exact: true }).fill(email);
       await page.getByLabel("Password", { exact: true }).fill(password);
       await button(page, "Sign in").click();
@@ -291,7 +291,7 @@ try {
     ? { recordVideo: { dir: evidenceDir + "/video", size: { width: 1280, height: 800 } } } : {};
   const controller = await visit(await browser.newContext({ ...contextOptions, viewport: { width: 1440, height: 900 } }));
   await controller.goto(origin);
-  await heading(controller, "Sign in").waitFor();
+  await heading(controller, "Welcome back").waitFor();
   await inspect(controller, "01-sign-in-desktop");
   await signup(controller, recipient.controller);
   await heading(controller, "Create your close workspace").waitFor();
