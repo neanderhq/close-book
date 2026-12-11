@@ -66,9 +66,9 @@
     -webkit-font-smoothing: antialiased;
   }
   h1, h2, h3, h4 { font-family: var(--font-heading-family); font-weight: 600; letter-spacing: -0.025em; }
-  h1 { font-size: clamp(1.875rem, 4vw, 2.5rem); line-height: 1.15; }
-  h2 { font-size: 1.5rem; line-height: 1.25; }
-  h3 { font-size: 1.125rem; line-height: 1.4; }
+  h1 { font-size: 1.5rem; line-height: 2rem; }
+  h2 { font-size: 1rem; line-height: 1.5rem; }
+  h3 { font-size: 0.875rem; line-height: 1.25rem; }
   button:not(:disabled), [role="button"]:not([aria-disabled="true"]) { cursor: pointer; }
   @media (prefers-reduced-motion: reduce) {
     *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
@@ -76,35 +76,35 @@
 }
 
 :root {
-  --brand-accent: #262626;
+  --brand-accent: #171717;
   --background: #ffffff;
-  --foreground: #18181b;
+  --foreground: #171717;
   --card: #ffffff;
-  --card-foreground: #18181b;
+  --card-foreground: #171717;
   --popover: #ffffff;
-  --popover-foreground: #18181b;
-  --primary: #262626;
+  --popover-foreground: #171717;
+  --primary: #171717;
   --primary-foreground: #ffffff;
-  --primary-hover: #222222;
-  --primary-active: #1f1f1f;
-  --secondary: #f4f4f5;
-  --secondary-foreground: #18181b;
-  --muted: #f4f4f5;
-  --muted-foreground: #52525b;
-  --accent: #f4f4f5;
-  --accent-foreground: #18181b;
-  --border: #e4e4e7;
-  --input: #71717a;
-  --ring: #262626;
+  --primary-hover: #2e2e2e;
+  --primary-active: #262626;
+  --secondary: #f5f5f5;
+  --secondary-foreground: #171717;
+  --muted: #f5f5f5;
+  --muted-foreground: #737373;
+  --accent: #f5f5f5;
+  --accent-foreground: #171717;
+  --border: #e5e5e5;
+  --input: #e5e5e5;
+  --ring: #a3a3a3;
   --sidebar: #fafafa;
-  --sidebar-foreground: #18181b;
-  --sidebar-primary: #262626;
+  --sidebar-foreground: #171717;
+  --sidebar-primary: #171717;
   --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #f4f4f5;
-  --sidebar-accent-foreground: #18181b;
-  --sidebar-border: #e4e4e7;
-  --sidebar-ring: #262626;
-  --destructive: #d52525;
+  --sidebar-accent: #f5f5f5;
+  --sidebar-accent-foreground: #171717;
+  --sidebar-border: #e5e5e5;
+  --sidebar-ring: #a3a3a3;
+  --destructive: #dc2626;
   --destructive-foreground: #ffffff;
   --success: #157f3c;
   --success-foreground: #ffffff;
@@ -117,9 +117,9 @@
   --chart-5: #878787;
   --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
   --font-heading-family: "Inter", ui-sans-serif, system-ui, sans-serif;
-  --radius: 0.5rem;
+  --radius: 0.625rem;
   --body-size: 0.875rem;
-  --body-leading: 1.5;
+  --body-leading: 1.25rem;
   --content-gap: 1rem;
 }
 .dark {
@@ -175,6 +175,26 @@
 .close-progress::-webkit-progress-bar { background: var(--muted); }
 .close-progress::-webkit-progress-value { background: var(--primary); }
 .close-progress::-moz-progress-bar { background: var(--primary); }
+
+/* Family spec: 56px header and a 28px mark with a 15px name. Token and app-owned
+   overrides only; the Linear pack source stays unchanged. */
+.close-workspace.linear-pack { --linear-layout-topbar: 56px; }
+.close-workspace .linear-workspace-identity {
+  height: 36px;
+  gap: 8px;
+  padding: 0 4px;
+  background: transparent;
+  font-size: 15px;
+  font-weight: 600;
+}
+.close-workspace .linear-workspace-mark {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  font-size: 13px;
+}
 
 .close-workspace nav[aria-label="Workspace navigation"] button:focus-visible {
   outline-offset: -2px;

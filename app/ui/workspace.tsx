@@ -227,7 +227,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
       >
       <LinearPageHeader title={teamOpen ? "Close Book / Team" : "Close Book / Close periods"}
         action={<Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>} />
-      <div className="mx-auto grid w-full max-w-6xl min-w-0 content-start gap-6 p-4 sm:p-6 lg:px-8">
+      <div className="mx-auto grid w-full max-w-6xl min-w-0 content-start gap-6 p-4 sm:p-6">
         {route.task && <Button variant="ghost" className="w-fit" onClick={() =>
           navigate({ ...emptyRoute, period: currentTask?.period_id ?? shownPeriodId })}><ArrowLeft aria-hidden="true" />Back to close period</Button>}
         <header className="flex min-w-0 flex-wrap items-start justify-between gap-4">
@@ -307,7 +307,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
                 <TabsList aria-label="Close period views" className="border bg-background"><TabsTrigger value="tasks">Checklist</TabsTrigger><TabsTrigger value="history">Activity</TabsTrigger></TabsList>
                 <TabsContent className="grid gap-4" value="tasks">
                   <div className="flex flex-wrap items-end justify-between gap-3">
-                    <h2 className="text-lg font-semibold">Close tasks</h2>
+                    <h2 className="text-base font-semibold">Close tasks</h2>
                     <div className="w-44 max-w-full"><Pick id="task-filter" label="Show tasks" items={filters} value={filter} onChange={setFilter} /></div>
                   </div>
                   <TaskRows tasks={openTasks} empty={filter === "all" ? "No tasks are available in this period for your role." : "No tasks match this filter."}
@@ -316,12 +316,12 @@ export function Workspace({ member, user, leave, ownsAccount }: {
                       navigate({ ...emptyRoute, task: id, period: currentPeriod.id });
                     }} />
                 </TabsContent>
-                <TabsContent className="rounded-lg border p-4" value="history"><h2 className="mb-4 text-base font-semibold">Period activity</h2><Activity events={currentPeriod.events} taskNames={new Map(currentPeriod.tasks.map(item => [item.id, item.title]))} /></TabsContent>
+                <TabsContent className="rounded-xl border p-4 sm:p-6" value="history"><h2 className="mb-4 text-base font-semibold">Period activity</h2><Activity events={currentPeriod.events} taskNames={new Map(currentPeriod.tasks.map(item => [item.id, item.title]))} /></TabsContent>
               </Tabs>
             </>}
-          </> : !error && <div className="grid gap-3 rounded-lg border p-5 sm:p-8">
+          </> : !error && <div className="grid gap-3 rounded-xl border p-4 sm:p-6">
             <ClipboardList className="size-6" aria-hidden="true" />
-            <h2 className="text-lg font-semibold">{controller ? "Start your first close" : "No close periods yet"}</h2>
+            <h2 className="text-base font-semibold">{controller ? "Start your first close" : "No close periods yet"}</h2>
             <p className="text-sm text-muted-foreground">{controller
               ? "Choose the recurring checklist to get your period underway. Invite preparers and reviewers from Team."
               : "Your controller can start a period and assign you tasks."}</p>
