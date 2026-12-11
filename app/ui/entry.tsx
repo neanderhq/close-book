@@ -18,13 +18,13 @@ type Identity = { uid: string | null; generation: number };
 type OwnedSession = { owner: Identity; state: SessionState };
 const initialIdentity: Identity = { uid: null, generation: 0 };
 
-export const primaryAction = "min-h-11 w-full bg-[#171717] text-white hover:bg-[#2e2e2e] active:bg-[#2e2e2e] dark:bg-primary dark:text-primary-foreground";
+export const primaryAction = "min-h-11 w-full";
 export const secondaryAction = "min-h-11 w-full";
 export const accountField = "grid gap-2";
-export const accountInput = "h-11 bg-white dark:bg-input/30";
+export const accountInput = "h-11 bg-card dark:bg-input/30";
 
 export function AccountCard({ title, description, children }: { title: string; description: string; children?: ReactNode }) {
-  return <main className="close-account flex min-h-svh w-full items-center justify-center bg-[#f5f5f5] px-5 py-10 dark:bg-background">
+  return <main className="close-account flex min-h-svh w-full items-center justify-center bg-muted px-5 py-10 dark:bg-background">
     <div className="flex w-[min(100%,440px)] flex-col gap-7">
       <div className="flex items-center justify-center gap-3">
         <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#e5e5e5] text-[#171717] dark:bg-muted dark:text-foreground">
@@ -39,7 +39,7 @@ export function AccountCard({ title, description, children }: { title: string; d
         </CardHeader>
         {children && <CardContent className="mt-7 px-0">{children}</CardContent>}
       </Card>
-      <p className="text-center text-xs text-muted-foreground">Month-end checklists, evidence and sign-offs in one place.</p>
+      <p className="text-center text-xs text-neutral-600 dark:text-muted-foreground">Month-end checklists, evidence and sign-offs in one place.</p>
     </div>
   </main>;
 }

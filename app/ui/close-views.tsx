@@ -22,7 +22,7 @@ export function Stats({ period }: { period: PeriodDetail }) {
     ["In review", period.review],
     ["Blocked", period.blocked],
   ];
-  return <section aria-labelledby="progress-label" className="grid gap-4 rounded-lg border bg-card p-4 sm:p-5">
+  return <section aria-labelledby="progress-label" className="grid gap-4 rounded-xl border bg-card p-4 sm:p-6">
     <div className="flex flex-wrap items-center justify-between gap-3">
       <h2 id="progress-label" className="text-base font-semibold tracking-tight">Close progress</h2>
       <span className="text-sm font-medium tabular-nums">{progress}% complete</span>
@@ -38,9 +38,9 @@ export function Stats({ period }: { period: PeriodDetail }) {
 
 export function TaskRows({ tasks, open, empty }: { tasks: Task[]; open: (id: string, click: MouseEvent<HTMLButtonElement>) => void; empty: string }) {
   const groups = Map.groupBy(tasks, task => task.area);
-  if (!tasks.length) return <p className="rounded-md border p-4 text-sm text-muted-foreground">{empty}</p>;
-  return <div className="grid gap-5">
-    {[...groups.entries()].map(([area, items]) => <section key={area} className="min-w-0 overflow-hidden rounded-lg border bg-card">
+  if (!tasks.length) return <p className="rounded-xl border p-4 text-sm text-muted-foreground sm:p-6">{empty}</p>;
+  return <div className="grid gap-4">
+    {[...groups.entries()].map(([area, items]) => <section key={area} className="min-w-0 overflow-hidden rounded-xl border bg-card">
       <header className="flex items-center gap-2 border-b bg-muted/60 px-4 py-2.5">
         <h3 className="text-sm font-semibold">{area}</h3><span className="text-xs tabular-nums">{items.length}</span>
       </header>
@@ -80,18 +80,18 @@ export function Activity({ events, empty = "No activity yet.", taskNames }: {
 }
 
 export function SettingsSection({ title, description, children }: { title: string; description?: string; children: ReactNode }) {
-  return <section className="min-w-0 rounded-lg border bg-card">
-    <div className="grid gap-1 p-4 sm:p-5">
+  return <section className="min-w-0 rounded-xl border bg-card">
+    <div className="grid gap-1 p-4 sm:p-6">
       <h2 className="text-base font-semibold">{title}</h2>
       {description && <p className="text-sm text-muted-foreground">{description}</p>}
     </div>
     <Separator />
-    <div className="grid gap-3 p-4 sm:p-5">{children}</div>
+    <div className="grid gap-3 p-4 sm:p-6">{children}</div>
   </section>;
 }
 
 export function EvidenceLink({ name, size, onClick, disabled }: { name: string; size: number; onClick: () => void; disabled?: boolean }) {
-  return <Button className="h-auto min-h-11 min-w-0 justify-start gap-2 whitespace-normal text-left" type="button" variant="outline"
+  return <Button className="h-auto min-h-11 min-w-0 justify-start gap-2 whitespace-normal text-left sm:min-h-9" type="button" variant="outline"
     onClick={onClick} disabled={disabled}>
     <FileDown aria-hidden="true" /><span className="min-w-0 break-words">{name}</span>
     <span className="ml-auto shrink-0 text-xs text-muted-foreground">{Math.max(1, Math.ceil(size / 1024))} KB</span>
