@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { dateLabel, monthLabel } from "@/lib/close";
 import { controller, type Member } from "./auth";
-import { allowedRecipient, origin, secret } from "./config";
+import { allowedRecipient, origin, recipientAllowlist, secret } from "./config";
 import { event } from "./close";
 import { db, one, transaction } from "./db";
 import { Problem } from "./http";
@@ -68,9 +68,17 @@ export async function tick(request: Request) {
   const expected = Buffer.from("Bearer " + schedulerToken());
   const supplied = Buffer.from(request.headers.get("authorization") ?? "");
   if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw new Problem(401, "Invalid scheduled callback.");
-  const { rows } = await db().query<Candidate>(`select c.* from (${candidate}) c
-    where not exists (select from reminders r where (r.task_id,r.due_on,r.stage,r.recipient_id)=(c.id,c.due::date,c.stage,c.recipient))
-    order by c.due,c.id limit 30`);
+  // Take one reminder from each workspace per round, starting with those least recently served.
+  const { rows } = await db().query<Candidate>(`with served as (
+    select t.workspace_id,max(r.created_at) as last_reserved
+    from reminders r join tasks t on t.id=r.task_id
+    where r.due_on=(now() at time zone 'UTC')::date+1
+    group by t.workspace_id
+  ) select c.* from (${candidate}) c left join served s on s.workspace_id=c.workspace_id
+    where not exists (select 1 from reminders r where (r.task_id,r.due_on,r.stage,r.recipient_id)=(c.id,c.due::date,c.stage,c.recipient))
+    and ($1::text[] is null or lower(c.email)=any($1))
+    order by row_number() over (partition by c.workspace_id order by c.due,c.id),
+      s.last_reserved nulls first,c.due,c.id limit 30`, [recipientAllowlist()]);
   const state = { accepted: 0, uncertain: 0 };
   const stopAt = Date.now() + 17_000;
   for (const item of rows) {

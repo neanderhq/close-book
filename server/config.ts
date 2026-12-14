@@ -14,7 +14,11 @@ export function secret(purpose: string) {
   return createHmac("sha256", key).update("close-book:" + purpose).digest();
 }
 
-export function allowedRecipient(email: string) {
+export function recipientAllowlist() {
   const configured = process.env.CLOSE_BOOK_TEST_RECIPIENTS;
-  return !configured || configured.toLowerCase().split(",").some(value => value.trim() === email.toLowerCase());
+  return configured ? configured.toLowerCase().split(",").map(value => value.trim()) : null;
+}
+
+export function allowedRecipient(email: string) {
+  return recipientAllowlist()?.includes(email.toLowerCase()) ?? true;
 }
