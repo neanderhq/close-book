@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { BookOpenCheck } from "lucide-react";
+import { BookOpenCheck, LoaderCircle } from "lucide-react";
 import { createUserWithEmailAndPassword, onIdTokenChanged, signInWithEmailAndPassword, signOut, type Auth } from "@firebase/auth";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -27,7 +27,7 @@ export function AccountCard({ title, description, children }: { title: string; d
   return <main className="close-account flex min-h-svh w-full items-center justify-center bg-muted px-5 py-10 dark:bg-background">
     <div className="flex w-[min(100%,440px)] flex-col gap-7">
       <div className="flex items-center justify-center gap-3">
-        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-[#e5e5e5] text-[#171717] dark:bg-muted dark:text-foreground">
+        <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-900 dark:bg-muted dark:text-foreground">
           <BookOpenCheck className="size-5" aria-hidden="true" />
         </span>
         <span className="text-[28px] leading-none font-semibold tracking-[-0.035em]">Close Book</span>
@@ -148,7 +148,7 @@ export function Entry() {
     setNotice("");
   }
 
-  if (loading) return <AccountCard title="Opening Close Book" description="Checking your session." />;
+  if (loading) return <main title="Opening Close Book" role="status" className="grid min-h-svh place-items-center"><BookOpenCheck className="size-9 text-blue-700 motion-safe:animate-spin"/><span className="sr-only">Opening Close Book</span></main>;
   if (!auth) return <AccountCard title="Close Book" description="Manage your month-end checklist, evidence and sign-offs.">
     <ErrorNotice message={error || "Managed sign-in is unavailable for this environment."} />
   </AccountCard>;
@@ -212,7 +212,7 @@ export function Entry() {
       {messages}
       <div className={accountField}><Label htmlFor="person-name">Your name</Label><Input id="person-name" className={accountInput} name="name" autoComplete="name" maxLength={80} required /></div>
       {!invite && <div className={accountField}><Label htmlFor="workspace-name">Workspace name</Label><Input id="workspace-name" className={accountInput} name="workspace" autoComplete="organization" maxLength={100} required /></div>}
-      <Button className={primaryAction} disabled={pending}>{pending ? "Saving…" : invite ? "Join workspace" : "Create workspace"}</Button>
+      <Button className={primaryAction} disabled={pending}>{pending ? <><LoaderCircle className="motion-safe:animate-spin"/>Saving…</> : invite ? "Join workspace" : "Create workspace"}</Button>
       <div className="mt-1 border-t pt-6">
         <Button disabled={pending} type="button" variant="secondary" className={secondaryAction} onClick={() => void leave()}>Sign out</Button>
       </div>
@@ -231,11 +231,11 @@ export function Entry() {
         <div className="flex items-center justify-between gap-3">
           <Label htmlFor="password">Password</Label>
           {mode === "signin" && <button type="button" disabled={pending} onClick={() => choose("reset")}
-            className="rounded-sm text-xs text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring disabled:opacity-50">Forgot password?</button>}
+            className="min-h-11 rounded-sm text-xs text-muted-foreground underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:underline disabled:opacity-50">Forgot password?</button>}
         </div>
         <Input id="password" className={accountInput} name="password" type="password"
           autoComplete={mode === "signup" ? "new-password" : "current-password"} minLength={mode === "signup" ? 8 : undefined} required /></div>}
-      <Button className={primaryAction} disabled={pending}>{pending ? "Please wait…" : mode === "reset" ? "Send reset link" : mode === "signin" ? "Sign in" : title}</Button>
+      <Button className={primaryAction} disabled={pending}>{pending ? <><LoaderCircle className="motion-safe:animate-spin"/>Please wait…</> : mode === "reset" ? "Send reset link" : mode === "signin" ? "Sign in" : title}</Button>
       <div className="grid gap-2 border-t pt-6 mt-1">
         {mode === "signin"
           ? <Button type="button" variant="secondary" className={secondaryAction} disabled={pending} onClick={() => choose("signup")}>Create an account</Button>
