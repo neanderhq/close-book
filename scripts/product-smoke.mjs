@@ -12,7 +12,9 @@ const appPort = await freePort();
 const origin = "http://127.0.0.1:" + appPort;
 const evidenceDir = process.env.CLOSE_BOOK_TEST_EVIDENCE;
 const recipient = Object.fromEntries(["controller", "preparer", "reviewer", "outsider", "other"].map(role => [role, role + "@example.test"]));
-const providers = await createCloseBookProviders({ origin, recipients: Object.values(recipient), seedSample: false });
+const rotationRecipients = Array.from({ length: 31 }, (_, index) => `reminder-${index + 1}@example.test`);
+const testRecipients = [...Object.values(recipient), ...rotationRecipients];
+const providers = await createCloseBookProviders({ origin, recipients: testRecipients, seedSample: false });
 const password = randomBytes(24).toString("base64url") + "Aa1!";
 const name = "close-book-smoke-" + randomUUID();
 const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
@@ -261,11 +263,7 @@ async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, out
   }
 }
 
-async function verifyReminderAllocation() {
-  const fixtures = [
-    { id: randomUUID(), email: recipient.preparer, title: "Backlog fixture", count: 32, idOffset: 0 },
-    { id: randomUUID(), email: recipient.reviewer, title: "Second workspace fixture", count: 16, idOffset: 100 },
-  ];
+async function withReminderFixtures(fixtures, verify) {
   const workspaceIds = fixtures.map(fixture => fixture.id);
   const periodIds = [];
   async function tickAndReadMail(accepted) {
@@ -289,7 +287,6 @@ async function verifyReminderAllocation() {
         [fixture.id],
       );
       periodIds.push(period.id);
-      // Keep backlog task IDs ahead of the second workspace's IDs in global order.
       await pool.query(`insert into tasks(id,workspace_id,period_id,title,area,position,due_on,owner_id)
         select (lpad(($6::int+n)::text,8,'0') || right($1::uuid::text,28))::uuid,
           $1,$2,$3 || ' ' || n,'Cash',n,(now() at time zone 'UTC')::date+1,$4
@@ -297,18 +294,7 @@ async function verifyReminderAllocation() {
       [fixture.id, period.id, fixture.title, owner, fixture.count, fixture.idOffset]);
     }
 
-    const to = message => message.Destination.ToAddresses[0];
-    const first = await tickAndReadMail(30);
-    for (const fixture of fixtures) {
-      assert.equal(first.filter(message => to(message) === fixture.email).length, 15,
-        "Each workspace advances within the shared reminder batch");
-    }
-
-    const second = await tickAndReadMail(18);
-    assert.notEqual(to(first[0]), to(second[0]), "The next callback rotates which workspace goes first");
-    const acceptedSubjects = new Set([...first, ...second].map(message => message.Content.Simple.Subject.Data));
-    assert.equal(acceptedSubjects.size, 48, "Later callbacks do not resend accepted reminders");
-    await tickAndReadMail(0);
+    await verify(tickAndReadMail);
   } finally {
     await pool.query("delete from activity where period_id=any($1::uuid[])", [periodIds]);
     await pool.query("delete from reminders where task_id in (select id from tasks where period_id=any($1::uuid[]))", [periodIds]);
@@ -317,6 +303,47 @@ async function verifyReminderAllocation() {
     await pool.query("delete from members where workspace_id=any($1::uuid[])", [workspaceIds]);
     await pool.query("delete from workspaces where id=any($1::uuid[])", [workspaceIds]);
   }
+}
+
+const reminderRecipient = message => message.Destination.ToAddresses[0];
+
+async function verifyReminderAllocation() {
+  // Keep backlog task IDs ahead of the second workspace's IDs in global order.
+  const fixtures = [
+    { id: randomUUID(), email: recipient.preparer, title: "Backlog fixture", count: 32, idOffset: 0 },
+    { id: randomUUID(), email: recipient.reviewer, title: "Second workspace fixture", count: 16, idOffset: 100 },
+  ];
+  await withReminderFixtures(fixtures, async tick => {
+    const first = await tick(30);
+    for (const fixture of fixtures) {
+      assert.equal(first.filter(message => reminderRecipient(message) === fixture.email).length, 15,
+        "Each workspace advances within the shared reminder batch");
+    }
+
+    const second = await tick(18);
+    assert.notEqual(reminderRecipient(first[0]), reminderRecipient(second[0]), "The next callback rotates which workspace goes first");
+    const acceptedSubjects = new Set([...first, ...second].map(message => message.Content.Simple.Subject.Data));
+    assert.equal(acceptedSubjects.size, 48, "Later callbacks do not resend accepted reminders");
+    await tick(0);
+  });
+}
+
+async function verifyReminderRotationPastBatch() {
+  const fixtures = rotationRecipients.map((email, index) => ({
+    id: randomUUID(), email, title: `Rotation workspace ${index + 1}`, count: 2, idOffset: 0,
+  }));
+  await withReminderFixtures(fixtures, async tick => {
+    const first = await tick(30);
+    const served = new Set(first.map(reminderRecipient));
+    assert.equal(served.size, 30, "The capped batch gives each reached workspace one turn");
+    const skipped = rotationRecipients.filter(email => !served.has(email));
+    assert.equal(skipped.length, 1, "The capped batch leaves exactly one workspace waiting");
+
+    // Each served workspace still has a second reminder pending.
+    const second = await tick(30);
+    assert.equal(reminderRecipient(second[0]), skipped[0],
+      "The next callback starts with the workspace skipped by the capped batch");
+  });
 }
 
 async function waitDatabase(url) {
@@ -341,7 +368,7 @@ try {
   await waitDatabase(database);
   const env = { ...process.env, ...providers.environment, DATABASE_URL: database, HOSTNAME: "127.0.0.1",
     PORT: String(appPort), CLOSE_BOOK_RUNTIME_SECRET: randomBytes(32).toString("base64url"),
-    CLOSE_BOOK_TEST_RECIPIENTS: Object.values(recipient).join(",") };
+    CLOSE_BOOK_TEST_RECIPIENTS: testRecipients.join(",") };
   execFileSync(process.execPath, [".neander/migrate.mjs"], { env, stdio: "inherit" });
   if (evidenceDir) await mkdir(evidenceDir, { recursive: true });
   child = await runApp(env);
@@ -627,6 +654,7 @@ try {
   }
   await mailPage.close();
   await verifyReminderAllocation();
+  await verifyReminderRotationPastBatch();
   assert.deepEqual(pageErrors, []);
   console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
   console.log("Screenshots:", screenshots.length);
