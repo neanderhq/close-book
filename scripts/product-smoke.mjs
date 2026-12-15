@@ -261,6 +261,64 @@ async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, out
   }
 }
 
+async function verifyReminderAllocation() {
+  const fixtures = [
+    { id: randomUUID(), email: recipient.preparer, title: "Backlog fixture", count: 32, idOffset: 0 },
+    { id: randomUUID(), email: recipient.reviewer, title: "Second workspace fixture", count: 16, idOffset: 100 },
+  ];
+  const workspaceIds = fixtures.map(fixture => fixture.id);
+  const periodIds = [];
+  async function tickAndReadMail(accepted) {
+    const start = providers.messages.length;
+    const response = await providers.tick();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { accepted, uncertain: 0 });
+    const messages = providers.messages.slice(start);
+    assert.equal(messages.length, accepted);
+    return messages;
+  }
+
+  try {
+    for (const fixture of fixtures) {
+      const owner = "reminder-" + fixture.id;
+      await pool.query("insert into workspaces(id,name,reminders) values($1,$2,true)", [fixture.id, fixture.title]);
+      await pool.query("insert into members(uid,workspace_id,email,name,role) values($1,$2,$3,'Fixture preparer','preparer')",
+        [owner, fixture.id, fixture.email]);
+      const { rows: [period] } = await pool.query(
+        "insert into periods(workspace_id,month) values($1,date_trunc('month',now() at time zone 'UTC')::date) returning id",
+        [fixture.id],
+      );
+      periodIds.push(period.id);
+      // Keep backlog task IDs ahead of the second workspace's IDs in global order.
+      await pool.query(`insert into tasks(id,workspace_id,period_id,title,area,position,due_on,owner_id)
+        select (lpad(($6::int+n)::text,8,'0') || right($1::uuid::text,28))::uuid,
+          $1,$2,$3 || ' ' || n,'Cash',n,(now() at time zone 'UTC')::date+1,$4
+        from generate_series(1,$5::int) n`,
+      [fixture.id, period.id, fixture.title, owner, fixture.count, fixture.idOffset]);
+    }
+
+    const to = message => message.Destination.ToAddresses[0];
+    const first = await tickAndReadMail(30);
+    for (const fixture of fixtures) {
+      assert.equal(first.filter(message => to(message) === fixture.email).length, 15,
+        "Each workspace advances within the shared reminder batch");
+    }
+
+    const second = await tickAndReadMail(18);
+    assert.notEqual(to(first[0]), to(second[0]), "The next callback rotates which workspace goes first");
+    const acceptedSubjects = new Set([...first, ...second].map(message => message.Content.Simple.Subject.Data));
+    assert.equal(acceptedSubjects.size, 48, "Later callbacks do not resend accepted reminders");
+    await tickAndReadMail(0);
+  } finally {
+    await pool.query("delete from activity where period_id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from reminders where task_id in (select id from tasks where period_id=any($1::uuid[]))", [periodIds]);
+    await pool.query("delete from tasks where period_id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from periods where id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from members where workspace_id=any($1::uuid[])", [workspaceIds]);
+    await pool.query("delete from workspaces where id=any($1::uuid[])", [workspaceIds]);
+  }
+}
+
 async function waitDatabase(url) {
   pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 800 });
   for (let attempts = 0; attempts < 60; attempts++) {
@@ -568,6 +626,7 @@ try {
     }
   }
   await mailPage.close();
+  await verifyReminderAllocation();
   assert.deepEqual(pageErrors, []);
   console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
   console.log("Screenshots:", screenshots.length);

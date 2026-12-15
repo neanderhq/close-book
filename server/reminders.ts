@@ -3,7 +3,7 @@ import { timingSafeEqual } from "node:crypto";
 import { z } from "zod";
 import { dateLabel, monthLabel } from "@/lib/close";
 import { controller, type Member } from "./auth";
-import { allowedRecipient, origin, secret } from "./config";
+import { allowedRecipient, origin, secret, testRecipients } from "./config";
 import { event } from "./close";
 import { db, one, transaction } from "./db";
 import { Problem } from "./http";
@@ -64,17 +64,40 @@ const reserve = `insert into reminders(task_id,due_on,stage,recipient_id,deliver
   values ($1,$2,$3,$4,'sending') on conflict do nothing returning task_id`;
 const update = "update reminders set delivery=$5 where task_id=$1 and due_on=$2 and stage=$3 and recipient_id=$4";
 
+type Selection = Candidate & {
+  cursor: string | null;
+  first_in_workspace: boolean;
+  workspace_count: number;
+};
+
+const selectBatch = `with ranked as (
+    select c.*,row_number() over (partition by c.workspace_id order by c.due,c.id) as position
+    from (${candidate}) c
+    where ($1::text[] is null or lower(c.email)=any($1::text[]))
+    and not exists (select from reminders r
+      where (r.task_id,r.due_on,r.stage,r.recipient_id)=(c.id,c.due::date,c.stage,c.recipient))
+  )
+  select ranked.*,rotation.workspace_id as cursor,position=1 as first_in_workspace,
+    (count(*) filter (where position=1) over ())::int as workspace_count
+  from ranked cross join reminder_rotation rotation
+  order by position,ranked.workspace_id <= rotation.workspace_id,ranked.workspace_id
+  limit 30`;
+
 export async function tick(request: Request) {
   const expected = Buffer.from("Bearer " + schedulerToken());
   const supplied = Buffer.from(request.headers.get("authorization") ?? "");
   if (expected.length !== supplied.length || !timingSafeEqual(expected, supplied)) throw new Problem(401, "Invalid scheduled callback.");
-  const { rows } = await db().query<Candidate>(`select c.* from (${candidate}) c
-    where not exists (select from reminders r where (r.task_id,r.due_on,r.stage,r.recipient_id)=(c.id,c.due::date,c.stage,c.recipient))
-    order by c.due,c.id limit 30`);
+  const { rows } = await db().query<Selection>(selectBatch, [testRecipients()]);
   const state = { accepted: 0, uncertain: 0 };
   const stopAt = Date.now() + 17_000;
+  let firstRound = 0;
+  let lastWorkspace: string | undefined;
   for (const item of rows) {
     if (Date.now() >= stopAt) break;
+    if (item.first_in_workspace) {
+      firstRound++;
+      lastWorkspace = item.workspace_id;
+    }
     if (!allowedRecipient(item.email) || !await one(db(), reserve, key(item))) continue;
     const result = await transaction(async client => {
       await client.query("select id from workspaces where id=$1 for share", [item.workspace_id]);
@@ -102,6 +125,14 @@ export async function tick(request: Request) {
       return result;
     });
     if (result) state[result]++;
+  }
+  if (lastWorkspace) {
+    const first = rows[0];
+    // Advance past the workspaces reached before the cutoff. If all got a turn,
+    // move the first workspace to the back so it gives up priority next tick.
+    const nextCursor = firstRound === first.workspace_count ? first.workspace_id : lastWorkspace;
+    await db().query("update reminder_rotation set workspace_id=$1 where workspace_id is not distinct from $2",
+      [nextCursor, first.cursor]);
   }
   return state;
 }
