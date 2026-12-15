@@ -165,9 +165,10 @@ async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title
     });
     await page.getByRole("button", { name: /Cash support\.csv/ }).click();
     assert.equal(await authorized.promise, 200);
-    await button(page, "Sign out").click();
+    await page.getByRole("button", { name: /Account menu for/ }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
     await signIn(recipient.other);
-    await button(page, "Sign out").waitFor();
+    await page.getByRole("button", { name: /Account menu for/ }).waitFor();
     await expect(page.getByRole("button", { name: /Cash support\.csv/ })).toHaveCount(0);
     const delivered = page.waitForResponse(url);
     const download = page.waitForEvent("download", { timeout: 750 }).then(() => true, error => {
@@ -302,6 +303,9 @@ try {
   await controller.reload();
   await heading(controller, "Start your first close").waitFor();
   await inspect(controller, "02-persisted-workspace-desktop");
+  if (controller.viewportSize().width > 640) {
+    await verifySidebar(controller);
+  }
   await activate(controller, "Team");
   await heading(controller, "Team").waitFor();
 
@@ -335,13 +339,24 @@ try {
     "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Other controller", workspace: "Juniper Ledger" }) })
     .then(result => assert.equal(result.status, 201));
 
+  await controller.getByRole("tab", { name: "Pending invitations" }).click();
+  await expect(controller.getByRole("tabpanel")).toBeVisible();
+  await controller.getByRole("tab", { name: "Members" }).click();
+  await inspect(controller, "team-members");
+  await activate(controller, "Due-date reminders");
   await activate(controller, "Enable reminders");
   await controller.getByText("Reminders enabled.").waitFor();
+  await controller.keyboard.press("Escape");
   assert.equal(providers.schedule.ScheduleExpression, "rate(5 minutes)");
   await checkAPI("jobs/tick", null, 401, {});
   await activate(controller, "Close periods");
   await activate(controller, "Start period");
   await controller.getByLabel("Close month").fill("2026-11");
+  const searchTasks = controller.getByRole("searchbox", { name: "Search tasks" });
+  await searchTasks.fill("cash");
+  await activate(controller, "Clear matches");
+  await searchTasks.clear();
+  await expect(controller.getByRole("checkbox", { checked: true })).toHaveCount(6);
   await activate(controller, "Clear selection");
   await controller.getByRole("checkbox", { name: "Confirm operating cash balances" }).check();
   await inspect(controller, "03-start-period-dialog");
@@ -361,7 +376,12 @@ try {
   assert.ok(task);
   await activate(controller, "Assign task");
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-  await controller.getByLabel("Due date (UTC)").fill(tomorrow);
+  await controller.getByLabel("Due date (UTC)").click();
+  const calendar = controller.getByRole("dialog", { name: "Choose due date" });
+  await calendar.locator("select.rdp-years_dropdown").selectOption(tomorrow.slice(0, 4));
+  await calendar.locator("select.rdp-months_dropdown").selectOption(String(Number(tomorrow.slice(5, 7)) - 1));
+  await calendar.locator(`[data-day="${tomorrow}"] button`).click();
+  await expect(controller.locator('input[name="due"]')).toHaveValue(tomorrow);
   await pick(controller, "Preparer", "Eli Santos");
   await pick(controller, "Reviewer", "Nora Reed");
   await activate(controller, "Save assignment");
@@ -451,7 +471,7 @@ try {
   await reviewer.reload();
   await button(reviewer, "Sign off").press("Enter");
   await activate(reviewer, "Confirm sign-off");
-  await reviewer.getByText("Signed off by Nora Reed", { exact: false }).waitFor();
+  await expect(reviewer.locator("p").filter({ hasText: "Signed off by Nora Reed" })).toBeVisible();
   await inspect(reviewer, "06-signed-off");
 
   await controller.goto(origin + "/?period=" + uuid);
@@ -495,7 +515,8 @@ try {
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), storageBytes);
   await other.close();
 
-  await button(controller, "Sign out").last().click();
+  await controller.getByRole("button", { name: /Account menu for/ }).click();
+  await controller.getByRole("menuitem", { name: "Sign out" }).click();
   await activate(controller, "Forgot password?");
   await controller.getByLabel("Email", { exact: true }).fill(recipient.controller);
   await activate(controller, "Send reset link");
@@ -556,4 +577,67 @@ try {
   await pool?.end();
   await providers.close();
   if (postgres) docker("rm", "--force", postgres);
+}
+
+async function verifySidebar(page) {
+  const url = page.url();
+  const header = page.locator("main > header");
+  const position = () => header.evaluate(el => [el.getBoundingClientRect().top, el.offsetHeight]);
+  const checkBrand = async (expanded) => {
+    const brand = page.locator(".close-brand");
+    const mark = brand.locator(".linear-workspace-mark");
+    await expect(mark).toHaveCSS("width", "28px");
+    await expect(mark).toHaveCSS("height", "28px");
+    await expect(mark).toHaveCSS("border-radius", "50%");
+    await expect(mark.locator("svg")).toHaveCSS("width", "16px");
+    const row = await brand.boundingBox();
+    const first = await page.locator("#close-navigation button").first().boundingBox();
+    assert.equal(row.height, 56);
+    assert.equal(first.y - row.y - row.height, 12);
+    if (expanded) {
+      const icon = await mark.boundingBox();
+      const name = await brand.locator(".truncate").boundingBox();
+      assert.equal(name.x - icon.x - icon.width, 8);
+    }
+  };
+  await checkBrand(true);
+  const baseline = await position();
+  assert.equal(baseline[1], 56);
+  const checkHeader = async () => {
+    await expect(header).toHaveCount(1);
+    await expect(page.locator(".linear-shell-chrome")).toHaveCount(0);
+    assert.deepEqual(await position(), baseline);
+    assert.equal(page.url(), url);
+  };
+  const nav = page.getByRole("navigation", { name: "Workspace navigation" });
+  const label = nav.getByText("Close periods", { exact: true });
+  await expect(label).toBeVisible();
+  await button(page, "Collapse sidebar").click();
+  await page.mouse.move(400, 150);
+  const toggle = button(page, "Expand sidebar");
+  const logo = toggle.locator(".linear-workspace-mark");
+  const expand = toggle.locator(":scope > svg");
+  await expect(logo).toBeVisible();
+  await expect(label).toBeHidden();
+  await checkBrand(false);
+  for (const name of ["Close periods", "Team"]) {
+    const item = nav.getByRole("button", { name });
+    await expect(item).toHaveAttribute("title", name);
+    await expect(item.locator("svg")).toBeVisible();
+  }
+  await expect(nav.getByRole("button", { name: "Close periods" })).toHaveAttribute("aria-current", "page");
+  await checkHeader();
+  await toggle.hover();
+  await expect(expand).toBeVisible();
+  await expect(logo).toBeHidden();
+  await checkHeader();
+  await page.mouse.move(400, 150);
+  await expect(logo).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(toggle).toBeFocused();
+  await expect(expand).toBeVisible();
+  await toggle.press("Enter");
+  await expect(label).toBeVisible();
+  await checkHeader();
 }

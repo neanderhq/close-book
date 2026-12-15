@@ -1,5 +1,8 @@
 "use client";
 
+import { Calendar } from "@/components/ui/calendar";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { CalendarDays, LoaderCircle } from "lucide-react";
 import { useState, type FormEvent, type ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Button } from "@/components/ui/button";
@@ -58,7 +61,7 @@ export function ActionDialog({ title, description, action, trigger, dismiss, sub
         {children}
         <DialogFooter className="flex-col sm:flex-row">
           <Button type="button" variant="outline" disabled={pending} onClick={dismiss}>Cancel</Button>
-          <Button disabled={pending || blocked}>{pending ? "Saving…" : action}</Button>
+          <Button disabled={pending || blocked}>{pending ? <><LoaderCircle className="motion-safe:animate-spin"/>Saving…</> : action}</Button>
         </DialogFooter>
       </form>
     </DialogContent>
@@ -72,6 +75,10 @@ export function StartPeriodForm({ periods, save, ...dialog }: FormProps & {
 }) {
   const [source, setSource] = useState("recurring");
   const [selected, setSelected] = useState<string[]>(recurring.map(item => item.key));
+  const [query, setQuery] = useState("");
+  const matches = recurring.filter(item => item.title.toLowerCase().includes(query.trim().toLowerCase()));
+  const keys: string[] = matches.map(item => item.key);
+  const count = keys.filter(key => selected.includes(key)).length;
   return <ActionDialog {...dialog} title="Start close period" description="Choose a month and the checklist you’ll use."
     action="Start period" blocked={source === "recurring" && !selected.length}
     submit={data => save({ month: String(data.get("month")), source, selected: source === "recurring" ? selected : undefined })}>
@@ -83,17 +90,52 @@ export function StartPeriodForm({ periods, save, ...dialog }: FormProps & {
     <Pick label="Checklist source" id="checklist-source" value={source} onChange={setSource}
       items={[{ value: "recurring", label: "Recurring checklist" }, ...periods.map(period => ({ value: period.id, label: monthLabel(period.month) }))]} />
     {source === "recurring" ? <fieldset className="grid gap-1">
-      <legend className="text-sm font-medium">Include tasks</legend>
-      <Button type="button" variant="ghost" className="w-fit" onClick={() => setSelected(selected.length ? [] : recurring.map(item => item.key))}>
-        {selected.length ? "Clear selection" : "Select all"}
-      </Button>
-      {recurring.map(item => <div key={item.key} className="flex min-h-10 items-center gap-3">
+      <legend className="sr-only">Include tasks</legend>
+      <div className="flex flex-wrap items-center justify-between gap-1">
+        <span className="text-sm font-medium">Include tasks ({selected.length})</span>
+        <div className="flex">
+          <Button size="sm" type="button" variant="ghost" disabled={count === keys.length} onClick={() => setSelected(Array.from(new Set([...selected, ...keys])))}>{query.trim() ? "Select matches" : "Select all"}</Button>
+          <Button size="sm" type="button" variant="ghost" disabled={!count} onClick={() => setSelected(selected.filter(key => !keys.includes(key)))}>{query.trim() ? "Clear matches" : "Clear selection"}</Button>
+        </div>
+      </div>
+      {recurring.length > 6 && <Input type="search" aria-label="Search tasks" placeholder="Search tasks…" value={query} onChange={event => setQuery(event.target.value)} onKeyDown={event => { if (event.key === "Enter") event.preventDefault(); }}/>}
+      <div className="mt-1 max-h-[min(16rem,35dvh)] overflow-y-auto rounded-lg border px-4 py-1">
+      {!matches.length && <p role="status" className="py-3 text-sm text-muted-foreground">No matching tasks.</p>}
+      {matches.map(item => <div key={item.key} className="flex min-h-11 items-center gap-4">
         <Checkbox id={item.key} checked={selected.includes(item.key)}
           onCheckedChange={checked => setSelected(current => checked ? [...current, item.key] : current.filter(key => key !== item.key))} />
         <Label htmlFor={item.key} className="min-w-0 leading-normal">{item.title}</Label>
       </div>)}
+      </div>
     </fieldset> : <p className="text-sm text-muted-foreground">Copies task details, assignments, and relative due dates. Work starts fresh with empty evidence, decisions, and blockers.</p>}
   </ActionDialog>;
+}
+
+function DueDatePicker({ initial }: { initial: string }) {
+  const [open, setOpen] = useState(false);
+  const [due, setDue] = useState(initial);
+  const selected = new Date(due + "T00:00:00Z");
+  return <div className="grid gap-2">
+    <Label htmlFor="task-due">Due date (UTC)</Label>
+    <input type="hidden" name="due" value={due} />
+    <Popover open={open} onOpenChange={setOpen}>
+      <PopoverTrigger asChild>
+        <Button type="button" variant="outline" id="task-due" className="w-full justify-between px-3 font-normal">
+          {selected.toLocaleDateString("en-GB", { timeZone: "UTC", dateStyle: "medium" })}
+          <CalendarDays aria-hidden="true" className="text-muted-foreground" />
+        </Button>
+      </PopoverTrigger>
+      <PopoverContent align="start" collisionPadding={10} aria-label="Choose due date"
+        className="w-auto max-h-[var(--radix-popover-content-available-height)] overflow-y-auto p-0">
+        <Calendar mode="single" required autoFocus timeZone="UTC" captionLayout="dropdown"
+          startMonth={new Date("2000-01-01T00:00:00Z")} endMonth={new Date("2099-12-01T00:00:00Z")}
+          disabled={{ before: new Date("2000-01-01T00:00:00Z"), after: new Date("2099-12-31T00:00:00Z") }}
+          defaultMonth={selected} selected={selected}
+          onSelect={date => { setDue(date.toISOString().slice(0, 10)); setOpen(false); }}
+          className="close-calendar" />
+      </PopoverContent>
+    </Popover>
+  </div>;
 }
 
 export function TaskForm({ task, people, periodMonth, save, ...dialog }: FormProps & {
@@ -117,9 +159,7 @@ export function TaskForm({ task, people, periodMonth, save, ...dialog }: FormPro
       <div className="grid gap-2"><Label htmlFor="task-description">Instructions</Label><Textarea name="description" id="task-description" maxLength={1500} /></div>
       <Pick label="Close area" id="task-area" items={areas.map(label => ({ value: label, label }))} value={area} onChange={setArea} />
     </>}
-    <div className="grid gap-2"><Label htmlFor="task-due">Due date (UTC)</Label>
-      <Input name="due" id="task-due" type="date" min="2000-01-01" max="2099-12-31" defaultValue={task?.due_on ?? periodMonth} required />
-    </div>
+    <DueDatePicker initial={task?.due_on ?? periodMonth} />
     <Pick label="Preparer" id="task-preparer" items={personOptions("preparer")} value={owner} onChange={setOwner} />
     <Pick label="Reviewer" id="task-reviewer" items={personOptions("reviewer")} value={reviewer} onChange={setReviewer} />
   </ActionDialog>;

@@ -1,5 +1,7 @@
 @import "tailwindcss";
 @import "tw-animate-css";
+@import "../src/neander-design-pack/linear/2.0.0/tokens.css";
+@import "../src/neander-design-pack/linear/2.0.0/pack.css";
 
 /* Include copied primitives when this stylesheet lives in app/ or src/. */
 @source "./components";
@@ -173,27 +175,38 @@
 }
 
 .close-progress::-webkit-progress-bar { background: var(--muted); }
-.close-progress::-webkit-progress-value { background: var(--primary); }
-.close-progress::-moz-progress-bar { background: var(--primary); }
+.close-progress::-webkit-progress-value { background: var(--close-blue); }
+.close-progress::-moz-progress-bar { background: var(--close-blue); }
 
 /* Family spec: 56px header and a 28px mark with a 15px name. Token and app-owned
    overrides only; the Linear pack source stays unchanged. */
 .close-workspace.linear-pack { --linear-layout-topbar: 56px; }
-.close-workspace .linear-workspace-identity {
-  height: 36px;
-  gap: 8px;
-  padding: 0 4px;
-  background: transparent;
-  font-size: 15px;
-  font-weight: 600;
+/* Keep the same grid and header mounted while the navigation changes width. */
+.close-workspace .close-shell { --linear-sidebar-width: var(--linear-layout-sidebar); }
+.close-shell[data-compact="true"] { --linear-sidebar-width: 56px; }
+.close-shell .linear-sidebar { padding-top: 0; width: 100%; min-width: 0; overflow: hidden; }
+.close-brand { display: flex; align-items: center; height: 56px; flex: none; margin-bottom: 12px; gap: 8px; font-size: 15px; white-space: nowrap; }
+.close-toggle { display: grid; place-items: center; flex: none; width: 32px; height: 32px; border-radius: 8px; color: var(--linear-muted); }
+.close-toggle > * { grid-area: 1 / 1; }
+.close-brand .linear-workspace-mark { width: 28px; height: 28px; border-radius: 50%; background: #dbeafe; color: #1e3a8a; }
+.close-shell[data-compact="false"] .close-toggle { order: 1; margin-left: auto; }
+.close-shell[data-compact="false"] .close-toggle:hover { background: var(--linear-hover); }
+.close-shell[data-compact="false"] .close-toggle .linear-workspace-mark { display: none; }
+.close-shell[data-compact="true"] :is(.close-brand, .linear-nav-item) { justify-content: center; padding: 0; }
+.close-shell[data-compact="true"] :is(.close-brand, .linear-nav-item) > span { display: none; }
+.close-shell[data-compact="true"] .close-toggle:not(:hover,:focus-visible) > svg,
+.close-shell[data-compact="true"] .close-toggle:is(:hover,:focus-visible) .linear-workspace-mark { display: none; }
+.close-shell .linear-nav-item { white-space: nowrap; }
+.close-shell .linear-nav-item svg { flex: none; }
+@media (max-width: 640px) {
+  .close-shell[data-compact="false"] .linear-nav-item { justify-content: flex-start; padding-inline: 10px; }
+  .close-shell .close-toggle { width: 44px; height: 44px; }
+  .close-shell[data-compact="false"] .linear-main { grid-column: 2; }
+  .close-shell[data-compact="false"] .linear-sidebar { position: absolute; z-index: 20; width: min(80vw, 240px); height: 100%; }
+  .close-workspace .close-shell { grid-template-columns: 56px minmax(0,1fr); }
 }
-.close-workspace .linear-workspace-mark {
-  width: 28px;
-  height: 28px;
-  border-radius: 8px;
-  background: var(--primary);
-  color: var(--primary-foreground);
-  font-size: 13px;
+@media (prefers-reduced-motion: reduce) {
+  .close-workspace .close-shell { transition: none; }
 }
 
 .close-workspace nav[aria-label="Workspace navigation"] button:focus-visible {
@@ -240,4 +253,57 @@
     position: absolute;
     inset: min(0px, calc((100% - 44px) / 2));
   }
+}
+
+:is(.close-workspace, .close-account, .close-dialog) {
+  --close-blue: linear-gradient(#307cc5, #1762ac);
+}
+:is(.close-workspace, .close-account, .close-dialog) [data-slot="button"][data-variant="default"],
+.close-dialog [data-slot="checkbox"][data-state="checked"] {
+  background: var(--close-blue);
+  color: white;
+  border: 1px solid #145b9d;
+  box-shadow: inset 0 1px #ffffff45, 0 1px 2px #1637551a;
+}
+:is(.close-workspace, .close-account, .close-dialog) [data-slot="button"]:is([data-variant="secondary"],[data-variant="outline"]) {
+  background: var(--card);
+  border: 1px solid var(--border);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px #1625420d;
+}
+:is(.close-workspace, .close-account, .close-dialog) [data-slot="button"]:is([data-variant="secondary"],[data-variant="outline"]):enabled:hover { filter: brightness(.95); }
+:is(.close-workspace, .close-account, .close-dialog) :is(input,textarea,[role="combobox"]):focus {
+  border-color: #636973;
+  box-shadow: none;
+}
+:is(.close-workspace, .close-account, .close-dialog) :is(button,a):focus-visible {
+  outline: 1px solid #606670;
+  outline-offset: 2px;
+  box-shadow: none;
+}
+.close-workspace .linear-page-top { min-height: var(--linear-layout-topbar); position: sticky; top: 0; background: var(--background); }
+.close-workspace [data-slot="tabs-list"] { padding: 2px; background: var(--muted); border: none; max-width: 100%; }
+.close-workspace [role="tab"] { height: 100%; border: none; transition: color 200ms ease, background-color 200ms ease, box-shadow 200ms ease; }
+.close-workspace [role="tab"][data-state="active"] { background: var(--card); color: var(--foreground); box-shadow: 0 1px 3px #0002; }
+.close-workspace [data-slot="badge"][data-variant="outline"] { background: var(--muted); color: var(--foreground); border-color: transparent; }
+.close-skeleton { background: linear-gradient(100deg,var(--muted) 30%,var(--background),var(--muted) 70%) 0 0/220% 100%; }
+@media (prefers-reduced-motion: no-preference) {
+  .close-skeleton { animation: close-shimmer 1.5s ease infinite; }
+}
+@keyframes close-shimmer { to { background-position: -220% 0; } }
+@media (max-width:640px) {
+  .close-workspace nav[aria-label="Breadcrumb"] button { min-height:44px; }
+  .close-workspace [role="tab"] { font-size: 13px; padding-inline: 6px; }
+}
+.close-workspace [role="tab"]:not([data-state="active"]) { color: #555b65; }
+
+.close-calendar[data-slot="calendar"] {
+  --cell-size: min(2.25rem, calc((100vw - 48px) / 7));
+  --primary: #1762ac;
+  --primary-foreground: white;
+}
+:is(.close-workspace, .close-account, .close-dialog) [data-slot="button"][data-variant="default"]:enabled:not([aria-disabled="true"]):hover {
+  background: linear-gradient(#1965b1, #094685);
+  border-color: #083f7a;
+  box-shadow: inset 0 1px #ffffff36, 0 2px 5px #103d7938;
 }
