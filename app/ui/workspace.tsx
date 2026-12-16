@@ -274,7 +274,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
           </>}
         </nav>
         <DropdownMenu>
-          <DropdownMenuTrigger asChild><Button variant="ghost" aria-label={initials(member.name) + " · Account menu for " + member.name} className="gap-1 px-1">
+          <DropdownMenuTrigger asChild><Button variant="ghost" aria-label={initials(member.name) + " · Account menu for " + member.name} className="gap-1 px-1 max-sm:min-h-11 max-sm:min-w-11">
             <span className="grid size-8 place-items-center rounded-full bg-teal-100 text-xs font-semibold text-teal-900">{initials(member.name)}</span><ChevronDown/>
           </Button></DropdownMenuTrigger>
           <DropdownMenuContent align="end" className="max-w-[85vw]">
@@ -301,7 +301,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
           <div className="flex flex-wrap items-center gap-2">
             {controller && !teamOpen && !route.task && dashboard && <Button onClick={event => show("start", event)}><Plus aria-hidden="true" />Start period</Button>}
             {controller && teamOpen && <Dialog>
-              <DialogTrigger asChild><Button variant="outline" size="icon" aria-label="Due-date reminders" title="Due-date reminders"><Settings/></Button></DialogTrigger>
+              <DialogTrigger asChild><Button variant="outline" size="icon" className="max-sm:min-h-11 max-sm:min-w-11" aria-label="Due-date reminders" title="Due-date reminders"><Settings/></Button></DialogTrigger>
               <DialogContent className="close-dialog">
                 <DialogHeader><DialogTitle>Due-date reminders</DialogTitle><DialogDescription>Email the assigned preparer or reviewer the day before a task is due, using UTC dates.</DialogDescription></DialogHeader>
               <div ref={reminderControls} className="grid gap-3">
