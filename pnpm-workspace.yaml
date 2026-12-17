@@ -1,4 +1,6 @@
 # Dependency installation scripts are enabled for Neander project development.
 dangerouslyAllowAllBuilds: true
+# Require an explicit install before running scripts such as the gallery.
+verifyDepsBeforeRun: error
 overrides:
   source-map-js: '1.2.2'

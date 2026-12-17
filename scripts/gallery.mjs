@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, writeFile } from "node:fs/promises";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as pause } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
@@ -9,6 +9,7 @@ import pg from "pg";
 import sample from "../fixtures/close-book-sample.json" with { type: "json" };
 import { button, heading, openTask, signIn, uploadEvidence } from "./support/browser-journeys.mjs";
 import { createCloseBookProviders } from "./support/close-book-providers.mjs";
+import { assertGalleryPaths } from "./support/gallery-manifest.mjs";
 import { freePort, waitReady } from "./test-server.mjs";
 
 const viewport = { width: 1440, height: 960 };
@@ -141,7 +142,13 @@ try {
 } catch {
   throw new Error("A running Docker engine is required for the disposable gallery database.");
 }
-execFileSync("pnpm", ["build"], { env: fixedEnvironment, stdio: "inherit" });
+// Keep pnpm's installed store and configuration visible to the nested build.
+const packageManagerEnvironment = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
+  /^(?:PNPM_HOME|XDG_(?:CACHE|CONFIG|DATA|STATE)_HOME|(?:NPM|PNPM)_CONFIG_.*)$/i.test(key)));
+execFileSync("pnpm", ["--config.verify-deps-before-run=error", "run", "build"], {
+  env: { ...packageManagerEnvironment, ...fixedEnvironment },
+  stdio: "inherit",
+});
 
 let app, browser, providers, databaseStarted;
 try {
@@ -181,6 +188,8 @@ try {
 
   browser = await chromium.launch({ headless: true });
   const captures = await renderGallery(browser, origin, providers);
+  const manifest = await readFile(".neander/template.yaml", "utf8");
+  assertGalleryPaths(manifest, [...captures.keys()].map(name => output + "/" + name));
   const hashes = new Set([...captures.values()].map(bytes => createHash("sha256").update(bytes).digest("hex")));
   assert.equal(hashes.size, captures.size, "Gallery must contain distinct captures");
   await mkdir(output, { recursive: true });

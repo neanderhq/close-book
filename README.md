@@ -39,6 +39,6 @@ The product test exercises the production Next.js build with disposable PostgreS
 
 Run `pnpm gallery` in a clean checkout after the frozen dependency install and Playwright Chromium setup above. Use the same Linux and Chromium versions as CI for pixel comparisons. The command builds the standalone app and uses Docker PostgreSQL, loopback providers, and the fictional Aster & Finch workspace. It shuts down the app and database when the capture finishes.
 
-The command writes the open close checklist, reviewer task, and closed period activity in manifest order to `.neander/screenshots/`. The Project checks workflow captures twice with fresh builds, databases, and browser sessions and compares the PNG files byte for byte. Add the hosted captures to the application PR for visual review before merging.
+The command writes the open close checklist, reviewer task, and closed period activity in manifest order to `.neander/screenshots/`. The Project checks workflow validates the manifest order on both fresh builds and compares the PNG files byte for byte. The PR's workflow run retains the successful set in the `close-book-gallery` artifact. Review those captures and add them to the application PR before merging.
 
 `.neander/Dockerfile` pins Node and the managed `alpine-3-24` runtime base profile. Work in feature branches and use the required CI and protected-main workflow for changes. Keep application source private.
