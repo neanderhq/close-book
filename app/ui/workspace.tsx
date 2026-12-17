@@ -1,17 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState, type MouseEvent } from "react";
-import { ArrowLeft, BookOpenCheck, Check, ClipboardList, Plus, Upload } from "lucide-react";
+import { ArrowLeft, PanelLeft, CircleAlert, Users, Settings, ChevronDown, LoaderCircle, BookOpenCheck, Check, ClipboardList, Plus, Upload } from "lucide-react";
 import type { User } from "@firebase/auth";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
+import { DropdownMenu, DropdownMenuTrigger, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator } from "@/components/ui/dropdown-menu";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { LinearPageHeader, LinearShell } from "@/src/neander-design-pack/linear/2.0.0/LinearFramework";
 import { dateLabel, monthLabel, type Period, type PeriodDetail, type Person, type TaskDetail } from "@/lib/close";
 import type { Member } from "@/server/auth";
 import { ActionDialog, InviteForm, Pick, StartPeriodForm, TaskForm } from "./close-forms";
@@ -27,9 +28,17 @@ type Route = { view: "periods" | "team"; period: string | null; task: string | n
 type Dialog = "start" | "add" | "assign" | "close" | "blocker" | "return" | "approve" | "invite";
 type FocusedDialog = { kind: Dialog; trigger: HTMLElement | null; submissionId?: string };
 type ReminderFeedback = { kind: "saving" } | { kind: "success" | "error"; message: string };
+function initials(name: string) {
+  return name.trim().split(/\s+/).slice(0, 2).map(part => part[0]).join("").toUpperCase();
+}
+
 const prefix = "/api/close/";
 const emptyRoute: Route = { view: "periods", period: null, task: null };
 const validId = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
+const destinations = [
+  { id: "periods", label: "Close periods", Icon: CircleAlert },
+  { id: "team", label: "Team", Icon: Users },
+] as const;
 const filters = [{ value: "all", label: "All tasks" }, { value: "mine", label: "My tasks" },
   { value: "blockers", label: "Blocked" }, { value: "review", label: "In review" }, { value: "open", label: "Awaiting sign-off" }];
 
@@ -59,7 +68,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
   const [notice, setNotice] = useState("");
   const [loadVersion, setLoadVersion] = useState(0);
   const heading = useRef<HTMLHeadingElement>(null);
-  const taskTrigger = useRef<HTMLElement | null>(null);
+  const taskTrigger = useRef<string | null>(null);
   const reminderButton = useRef<HTMLButtonElement>(null);
   const reminderControls = useRef<HTMLDivElement>(null);
   const savingReminders = reminderFeedback?.kind === "saving";
@@ -115,8 +124,8 @@ export function Workspace({ member, user, leave, ownsAccount }: {
   useEffect(() => {
     if (!loading) {
       const id = window.requestAnimationFrame(() => {
-        const previous = taskTrigger.current;
-        if (!route.task && previous?.isConnected) { previous.focus(); taskTrigger.current = null; }
+        const previous = taskTrigger.current && document.getElementById(taskTrigger.current);
+        if (!route.task && previous && previous.isConnected) { previous.focus(); taskTrigger.current = null; }
         else heading.current?.focus({ preventScroll: true });
       });
       return () => window.cancelAnimationFrame(id);
@@ -217,24 +226,73 @@ export function Workspace({ member, user, leave, ownsAccount }: {
   const teamOpen = route.view === "team";
   const mainHeading = teamOpen ? "Team" : currentTask?.title ?? (currentPeriod ? monthLabel(currentPeriod.month) : "Close periods");
   const dialogProps = dialog && { trigger: dialog.trigger, dismiss: () => setDialog(undefined) };
+  const backToPeriod = () => navigate({ ...emptyRoute, period: currentTask?.period_id ?? shownPeriodId });
+  const [compact, setCompact] = useState(() => window.matchMedia("(max-width: 640px)").matches);
+  useEffect(() => {
+    const phone = window.matchMedia("(max-width: 640px)");
+    const sync = () => setCompact(phone.matches);
+    phone.addEventListener("change", sync);
+    return () => phone.removeEventListener("change", sync);
+  }, []);
+  const mark = <span aria-hidden="true" className="linear-workspace-mark"><BookOpenCheck size={16} /></span>;
+  const toggleLabel = compact ? "Expand sidebar" : "Collapse sidebar";
   const signOut = () => { void operation(leave); };
 
   return <div className="close-workspace linear-pack linear-light">
-    <LinearShell workspaceHeader={{ label: member.workspace, mark: "C" }}
-      scopes={[{ id: "finance", items: [
-        { id: "periods", label: "Close periods", icon: "issues" }, { id: "team", label: "Team", icon: "team" },
-      ] }]} active={route.view} onNavigate={id => navigate({ ...emptyRoute, view: id === "team" ? "team" : "periods" })}
-      >
-      <LinearPageHeader title={teamOpen ? "Close Book / Team" : "Close Book / Close periods"}
-        action={<Button variant="ghost" size="sm" onClick={signOut}>Sign out</Button>} />
-      <div className="mx-auto grid w-full max-w-6xl min-w-0 content-start gap-6 p-4 sm:p-6 lg:px-8">
-        {route.task && <Button variant="ghost" className="w-fit" onClick={() =>
-          navigate({ ...emptyRoute, period: currentTask?.period_id ?? shownPeriodId })}><ArrowLeft aria-hidden="true" />Back to close period</Button>}
+    <div className="linear-shell close-shell" data-compact={compact}>
+      <aside className="linear-sidebar" aria-label="Workspace sidebar">
+        <div className="close-brand">
+          {!compact && mark}
+          <button type="button" className="close-toggle" aria-controls="close-navigation"
+            aria-expanded={!compact} aria-label={toggleLabel} title={toggleLabel}
+            onClick={() => setCompact(value => !value)}>
+            {compact && mark}
+            <PanelLeft aria-hidden="true" size={16}/>
+          </button>
+          <span className="truncate font-semibold">{member.workspace}</span>
+        </div>
+        <nav id="close-navigation" aria-label="Workspace navigation">
+          {destinations.map(({ id, label, Icon }) => <button key={id} type="button"
+            className={"linear-nav-item" + (route.view === id ? " is-active" : "")}
+            aria-label={label} title={compact ? label : undefined} aria-current={route.view === id ? "page" : undefined}
+            onClick={() => { if (window.matchMedia("(max-width: 640px)").matches) setCompact(true); navigate({ ...emptyRoute, view: id }); }}>
+            <Icon size={16} aria-hidden="true"/><span>{label}</span>
+          </button>)}
+        </nav>
+      </aside>
+      <main className="linear-main">
+      <header className="linear-page-top sticky top-0 z-10 bg-background">
+        <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+          {route.task && <button className="hidden shrink-0 rounded-md p-2 hover:bg-muted md:block" aria-label="Back to close period" onClick={backToPeriod}><ArrowLeft size={16}/></button>}
+          <button className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => navigate(emptyRoute)}>Close Book</button>
+          <span aria-hidden="true">/</span>
+          {teamOpen ? <span aria-current="page">Team</span> : <>
+            {(currentTask || currentPeriod) && <button className="shrink-0 max-md:hidden" onClick={() => navigate(emptyRoute)}>Close periods</button>}
+            {(currentTask || currentPeriod) && <span className="max-md:hidden" aria-hidden="true">/</span>}
+            {currentTask && <><button className="shrink-0 max-md:hidden" onClick={backToPeriod}>{monthLabel(currentTask.month)}</button><span className="max-md:hidden" aria-hidden="true">/</span></>}
+            <span className="truncate font-medium" aria-current="page">{mainHeading}</span>
+          </>}
+        </nav>
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild><Button variant="ghost" aria-label={initials(member.name) + " · Account menu for " + member.name} className="gap-1 px-1 max-sm:min-h-11 max-sm:min-w-11">
+            <span className="grid size-8 place-items-center rounded-full bg-teal-100 text-xs font-semibold text-teal-900">{initials(member.name)}</span><ChevronDown/>
+          </Button></DropdownMenuTrigger>
+          <DropdownMenuContent align="end" className="max-w-[85vw]">
+            <DropdownMenuLabel>{member.name}<span className="block break-all font-normal text-muted-foreground">{member.email}</span></DropdownMenuLabel>
+            <DropdownMenuSeparator/><DropdownMenuItem onSelect={signOut}>Sign out</DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      </header>
+      <div className="mx-auto grid w-full max-w-6xl min-w-0 content-start gap-6 p-4 sm:p-6">
+        {route.task && <Button variant="ghost" className="w-fit md:hidden" onClick={backToPeriod}><ArrowLeft aria-hidden="true" />Back to close period</Button>}
         <header className="flex min-w-0 flex-wrap items-start justify-between gap-4">
-          <div className="grid min-w-0 gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <h1 tabIndex={-1} ref={heading} className="break-words text-2xl font-semibold tracking-tight outline-none">{mainHeading}</h1>
-            {teamOpen ? <p className="text-sm text-muted-foreground">Manage who prepares and reviews close tasks.</p>
-              : currentTask ? <div className="flex flex-wrap items-center gap-2"><TaskStatus task={currentTask} /><span className="text-sm text-muted-foreground">{monthLabel(currentTask.month)} · {currentTask.area}</span></div>
+            {teamOpen ? <p className="basis-full text-sm text-muted-foreground">Manage who prepares and reviews close tasks.</p>
+              : currentTask ? <>
+                <TaskStatus task={currentTask} />
+                <p className="basis-full text-sm font-normal text-muted-foreground">{monthLabel(currentTask.month)} · {currentTask.area}</p>
+              </>
               : currentPeriod ? <div className="flex flex-wrap items-center gap-2">
                 <Badge variant={currentPeriod.closed_at ? "secondary" : "outline"}>{currentPeriod.closed_at ? "Closed" : "Open period"}</Badge>
                 {currentPeriod.closed_at && <span className="text-sm text-muted-foreground">Closed {dateLabel(currentPeriod.closed_at)}</span>}
@@ -242,6 +300,26 @@ export function Workspace({ member, user, leave, ownsAccount }: {
           </div>
           <div className="flex flex-wrap items-center gap-2">
             {controller && !teamOpen && !route.task && dashboard && <Button onClick={event => show("start", event)}><Plus aria-hidden="true" />Start period</Button>}
+            {controller && teamOpen && <Dialog>
+              <DialogTrigger asChild><Button variant="outline" size="icon" className="max-sm:min-h-11 max-sm:min-w-11" aria-label="Due-date reminders" title="Due-date reminders"><Settings/></Button></DialogTrigger>
+              <DialogContent className="close-dialog">
+                <DialogHeader><DialogTitle>Due-date reminders</DialogTitle><DialogDescription>Email the assigned preparer or reviewer the day before a task is due, using UTC dates.</DialogDescription></DialogHeader>
+              <div ref={reminderControls} className="grid gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <Badge variant="outline">{dashboard?.reminders ? "Enabled" : "Off"}</Badge>
+                  <Button ref={reminderButton} variant="outline"
+                    aria-disabled={busy || savingReminders} className="aria-disabled:cursor-default aria-disabled:opacity-50"
+                    onClick={event => void toggleReminders(event)}>
+                    {savingReminders ? <><LoaderCircle className="motion-safe:animate-spin"/>Saving…</> : dashboard?.reminders ? "Turn off reminders" : "Enable reminders"}
+                  </Button>
+                </div>
+                {reminderFeedback?.kind === "error" && <Alert variant="destructive">
+                  <AlertDescription>{reminderFeedback.message}</AlertDescription>
+                </Alert>}
+                {reminderFeedback?.kind === "success" && <p role="status" className="text-sm">{reminderFeedback.message}</p>}
+              </div>
+              </DialogContent>
+            </Dialog>}
             {controller && teamOpen && <Button onClick={event => show("invite", event)}><Plus aria-hidden="true" />Invite teammate</Button>}
             {editable && controller && <Button onClick={event => show("assign", event)}>Assign task</Button>}
             {reviewing && <>
@@ -252,15 +330,20 @@ export function Workspace({ member, user, leave, ownsAccount }: {
         </header>
         {error && <Alert variant="destructive" role="alert"><AlertDescription>{error}</AlertDescription></Alert>}
         {notice && <p role="status" className="text-sm">{notice}</p>}
-        {loading ? <p role="status" className="text-sm text-muted-foreground">Loading close records…</p> : !dashboard ?
+        {loading ? <div role="status" className="grid gap-3"><span className="sr-only">Loading close records…</span>{[1,2,3].map(row => <div className="close-skeleton h-14 rounded-lg" key={row}/>)}</div> : !dashboard ?
           <Button className="w-fit" variant="outline" onClick={() => { setError(""); setLoading(true); setLoadVersion(value => value + 1); }}>Reload workspace</Button> : null}
         {!loading && teamOpen && team && <div className="grid gap-6">
-          <SettingsSection title="Members" description="Workspace access is separated by role.">
-            <ul className="grid gap-3">{team.people.map(person => <li key={person.uid}
-              className="flex flex-wrap items-center justify-between gap-2"><span className="min-w-0 break-words font-medium">{person.name}</span>
-              <Badge variant="outline" className="capitalize">{person.role}</Badge></li>)}</ul>
-          </SettingsSection>
-          {controller && <>
+          <Tabs defaultValue="members" className="min-w-0 gap-4">
+            {controller && <TabsList aria-label="Team views"><TabsTrigger value="members">Members</TabsTrigger><TabsTrigger value="pending">Pending invitations</TabsTrigger></TabsList>}
+            <TabsContent value="members" className="overflow-hidden rounded-xl border">
+              <table className="w-full text-left text-sm"><thead className="bg-muted text-neutral-600 dark:text-neutral-300"><tr><th className="p-3">Member</th><th className="p-3">Role</th></tr></thead>
+                <tbody>{team.people.map(person => <tr key={person.uid} className="border-t">
+                  <td className="p-3"><div className="flex items-center gap-3 font-medium [overflow-wrap:anywhere]"><span aria-hidden="true" className="grid size-8 shrink-0 place-items-center rounded-full bg-teal-100 text-xs text-teal-900">{initials(person.name)}</span>{person.name}</div></td>
+                  <td className="p-3"><Badge variant="secondary" className="capitalize">{person.role}</Badge></td>
+                </tr>)}</tbody>
+              </table>
+            </TabsContent>
+            {controller && <TabsContent value="pending">
             <SettingsSection title="Pending invitations" description="An invitation only works for its intended email address.">
               {team.invitations.length ? <ul className="grid gap-3">{team.invitations.map(item =>
                 <li key={item.id} className="flex min-w-0 flex-wrap items-center justify-between gap-3">
@@ -272,23 +355,8 @@ export function Workspace({ member, user, leave, ownsAccount }: {
                   })}>Revoke</Button>
                 </li>)}</ul> : <p className="text-sm text-muted-foreground">No pending invitations.</p>}
             </SettingsSection>
-            <SettingsSection title="Due-date reminders" description="Email the assigned preparer or reviewer the day before a task is due, using UTC dates.">
-              <div ref={reminderControls} className="grid gap-3">
-                <div className="flex flex-wrap items-center justify-between gap-3">
-                  <Badge variant="outline">{dashboard?.reminders ? "Enabled" : "Off"}</Badge>
-                  <Button ref={reminderButton} variant="outline"
-                    aria-disabled={busy || savingReminders} className="aria-disabled:cursor-default aria-disabled:opacity-50"
-                    onClick={event => void toggleReminders(event)}>
-                    {savingReminders ? "Saving…" : dashboard?.reminders ? "Turn off reminders" : "Enable reminders"}
-                  </Button>
-                </div>
-                {reminderFeedback?.kind === "error" && <Alert variant="destructive">
-                  <AlertDescription>{reminderFeedback.message}</AlertDescription>
-                </Alert>}
-                {reminderFeedback?.kind === "success" && <p role="status" className="text-sm">{reminderFeedback.message}</p>}
-              </div>
-            </SettingsSection>
-          </>}
+            </TabsContent>}
+          </Tabs>
         </div>}
         {!loading && !teamOpen && !route.task && dashboard && (
           dashboard.periods.length > 0 ? <>
@@ -304,24 +372,24 @@ export function Workspace({ member, user, leave, ownsAccount }: {
             {currentPeriod && <>
               <Stats period={currentPeriod} />
               <Tabs defaultValue="tasks" className="gap-4">
-                <TabsList aria-label="Close period views" className="border bg-background"><TabsTrigger value="tasks">Checklist</TabsTrigger><TabsTrigger value="history">Activity</TabsTrigger></TabsList>
+                <TabsList aria-label="Close period views"><TabsTrigger value="tasks">Checklist</TabsTrigger><TabsTrigger value="history">Activity</TabsTrigger></TabsList>
                 <TabsContent className="grid gap-4" value="tasks">
                   <div className="flex flex-wrap items-end justify-between gap-3">
-                    <h2 className="text-lg font-semibold">Close tasks</h2>
+                    <h2 className="text-base font-semibold">Close tasks</h2>
                     <div className="w-44 max-w-full"><Pick id="task-filter" label="Show tasks" items={filters} value={filter} onChange={setFilter} /></div>
                   </div>
                   <TaskRows tasks={openTasks} empty={filter === "all" ? "No tasks are available in this period for your role." : "No tasks match this filter."}
                     open={(id, event) => {
-                      taskTrigger.current = event.currentTarget;
+                      taskTrigger.current = event.currentTarget.id;
                       navigate({ ...emptyRoute, task: id, period: currentPeriod.id });
                     }} />
                 </TabsContent>
-                <TabsContent className="rounded-lg border p-4" value="history"><h2 className="mb-4 text-base font-semibold">Period activity</h2><Activity events={currentPeriod.events} taskNames={new Map(currentPeriod.tasks.map(item => [item.id, item.title]))} /></TabsContent>
+                <TabsContent className="rounded-xl border p-4 sm:p-6" value="history"><h2 className="mb-4 text-base font-semibold">Period activity</h2><Activity events={currentPeriod.events} taskNames={new Map(currentPeriod.tasks.map(item => [item.id, item.title]))} /></TabsContent>
               </Tabs>
             </>}
-          </> : !error && <div className="grid gap-3 rounded-lg border p-5 sm:p-8">
+          </> : !error && <div className="grid gap-3 rounded-xl border p-4 sm:p-6">
             <ClipboardList className="size-6" aria-hidden="true" />
-            <h2 className="text-lg font-semibold">{controller ? "Start your first close" : "No close periods yet"}</h2>
+            <h2 className="text-base font-semibold">{controller ? "Start your first close" : "No close periods yet"}</h2>
             <p className="text-sm text-muted-foreground">{controller
               ? "Choose the recurring checklist to get your period underway. Invite preparers and reviewers from Team."
               : "Your controller can start a period and assign you tasks."}</p>
@@ -329,8 +397,8 @@ export function Workspace({ member, user, leave, ownsAccount }: {
         {!loading && !teamOpen && route.task && currentTask && <div className="grid min-w-0 gap-6 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
           <div className="grid min-w-0 content-start gap-6">
             {currentTask.closed_at && <Alert><BookOpenCheck aria-hidden="true" /><AlertDescription>This close is complete. Its records are read-only.</AlertDescription></Alert>}
-            {returnNote && <Alert><AlertDescription><strong>Reviewer feedback</strong><p className="mt-1 whitespace-pre-wrap break-words">{returnNote}</p></AlertDescription></Alert>}
-            {currentTask.blocker && <Alert variant="destructive"><AlertDescription><strong>What’s blocking this task</strong><p className="mt-1 whitespace-pre-wrap break-words">{currentTask.blocker}</p></AlertDescription></Alert>}
+            {returnNote && <Alert><AlertDescription><span className="font-normal">Reviewer feedback</span><p className="mt-1 whitespace-pre-wrap break-words">{returnNote}</p></AlertDescription></Alert>}
+            {currentTask.blocker && <Alert variant="destructive"><AlertDescription><span className="font-normal">What’s blocking this task</span><p className="mt-1 whitespace-pre-wrap break-words">{currentTask.blocker}</p></AlertDescription></Alert>}
             <SettingsSection title="Instructions">
               <p className="whitespace-pre-wrap break-words text-sm">{currentTask.description || "No instructions added."}</p>
             </SettingsSection>
@@ -361,7 +429,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
                 <div className="grid grid-cols-2 gap-2"><dt className="text-muted-foreground">Reviewer</dt><dd className="break-words">{currentTask.reviewer ?? "Unassigned"}</dd></div>
                 <div className="grid grid-cols-2 gap-2"><dt className="text-muted-foreground">Due date</dt><dd>{dateLabel(currentTask.due_on)}</dd></div>
               </dl>
-              {currentTask.signed_at && <><Separator /><p className="text-sm">Signed off by {currentTask.signed_by} on {dateLabel(currentTask.signed_at)}.</p></>}
+              {currentTask.signed_at && <><Separator /><p className="text-sm text-muted-foreground">Signed off by <strong className="font-medium text-foreground">{currentTask.signed_by}</strong> on <strong className="font-medium text-foreground">{dateLabel(currentTask.signed_at)}</strong>.</p></>}
             </SettingsSection>
             <SettingsSection title="Task activity" description="Preparation, evidence, and review decisions">
               <Activity events={currentTask.events} />
@@ -413,6 +481,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
           setNotice(result.delivery === "accepted" ? "Invitation submitted to the email service." : "Invitation delivery is unconfirmed. Check the pending invitation before trying again.");
         }} />}
       </div>
-    </LinearShell>
+      </main>
+    </div>
   </div>;
 }

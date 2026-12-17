@@ -6,7 +6,7 @@ import { applyActionCode, confirmPasswordReset, verifyPasswordResetCode, type Au
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { AccountCard, ErrorNotice } from "../ui/entry";
+import { AccountCard, ErrorNotice, accountField, accountInput, primaryAction, secondaryAction } from "../ui/entry";
 import { loadAuth, publicError } from "../ui/identity";
 
 export default function AccountAction() {
@@ -56,13 +56,13 @@ export default function AccountAction() {
 
   return <AccountCard title={reset ? "Choose a new password" : "Close Book account link"}
     description={complete || (reset ? "Use a password with at least eight characters." : error ? "Request a new link from Close Book if needed." : "Checking your link…")}>
-    <div className="grid gap-4">
+    <div className="grid gap-5">
       {error && <ErrorNotice message={error} />}
-      {reset && <form onSubmit={submit} className="grid gap-4">
-        <div className="grid gap-2"><Label htmlFor="password">New password</Label><Input id="password" name="password" type="password" autoComplete="new-password" minLength={8} required /></div>
-        <Button disabled={pending}>{pending ? "Saving…" : "Update password"}</Button>
+      {reset && <form onSubmit={submit} className="grid gap-5">
+        <div className={accountField}><Label htmlFor="password">New password</Label><Input id="password" className={accountInput} name="password" type="password" autoComplete="new-password" minLength={8} required /></div>
+        <Button className={primaryAction} disabled={pending}>{pending ? "Saving…" : "Update password"}</Button>
       </form>}
-      {(complete || error) && <Button asChild variant="outline"><Link href="/">Open Close Book</Link></Button>}
+      {(complete || error) && <Button asChild variant="secondary" className={secondaryAction}><Link href="/">Open Close Book</Link></Button>}
     </div>
   </AccountCard>;
 }

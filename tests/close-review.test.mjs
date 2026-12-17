@@ -114,16 +114,17 @@ test("review decisions are bound to the current submission", async () => {
 });
 
 const workspaceModules = {
-  "lucide-react": "ArrowLeft BookOpenCheck Check ClipboardList Plus Upload",
+  "lucide-react": "ArrowLeft PanelLeft CircleAlert Users Settings ChevronDown LoaderCircle BookOpenCheck Check ClipboardList Plus Upload",
   "@/components/ui/alert": "Alert AlertDescription",
   "@/components/ui/badge": "Badge",
   "@/components/ui/button": "Button",
+  "@/components/ui/dialog": "Dialog DialogContent DialogDescription DialogHeader DialogTitle DialogTrigger",
+  "@/components/ui/dropdown-menu": "DropdownMenu DropdownMenuTrigger DropdownMenuContent DropdownMenuItem DropdownMenuLabel DropdownMenuSeparator",
   "@/components/ui/input": "Input",
   "@/components/ui/label": "Label",
   "@/components/ui/separator": "Separator",
   "@/components/ui/tabs": "Tabs TabsContent TabsList TabsTrigger",
   "@/components/ui/textarea": "Textarea",
-  "@/src/neander-design-pack/linear/2.0.0/LinearFramework": "LinearPageHeader LinearShell",
   "./close-forms": "ActionDialog InviteForm Pick StartPeriodForm TaskForm",
   "./close-views": "Activity EvidenceLink SettingsSection Stats TaskRows TaskStatus",
 };
@@ -190,7 +191,7 @@ test("workspace actions stay bound to their captured submission or account", asy
       reviewRender = { state, index: 0, requests: [] };
       const render = () => {
         reviewRender.index = 0;
-        return Workspace({ member: { uid: "reviewer", role: "reviewer", workspace: "Close" }, user: {}, ownsAccount: () => true });
+        return Workspace({ member: { uid: "reviewer", name: "Nora Reed", role: "reviewer", workspace: "Close" }, user: {}, ownsAccount: () => true });
       };
       const open = findElement(render(), element => element.type === "Button" && [element.props.children].flat().includes(button));
       assert.ok(open);
@@ -219,7 +220,7 @@ test("workspace actions stay bound to their captured submission or account", asy
       reviewRender = { state, index: 0, requests: [], evidence: response.promise };
       const auth = { currentUser: { uid: "reviewer" } };
       const user = auth.currentUser;
-      const view = Workspace({ member: { uid: user.uid, role: "reviewer", workspace: "Close" }, user,
+      const view = Workspace({ member: { uid: user.uid, name: "Nora Reed", role: "reviewer", workspace: "Close" }, user,
         ownsAccount: () => auth.currentUser.uid === user.uid });
       const link = findElement(view, element => element.type === "EvidenceLink");
       assert.ok(link);

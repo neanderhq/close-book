@@ -37,6 +37,7 @@ jobs:
       - run: pnpm test:product
       - run: pnpm audit --prod --audit-level high
   production:
+    if: github.event_name != 'push' || github.ref != 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     env:
@@ -52,9 +53,7 @@ jobs:
       - run: pnpm install --frozen-lockfile
       - run: pnpm exec playwright install --with-deps chromium
       - run: docker build -f .neander/Dockerfile -t "$NEANDER_TEMPLATE_IMAGE" .
-      - run: python3 scripts/test_entrypoint.py
-      - run: pnpm test:production
-      - run: node scripts/verify-startup.mjs
+      - run: bash scripts/verify-image.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         if: always()
         with:

@@ -12,7 +12,9 @@ const appPort = await freePort();
 const origin = "http://127.0.0.1:" + appPort;
 const evidenceDir = process.env.CLOSE_BOOK_TEST_EVIDENCE;
 const recipient = Object.fromEntries(["controller", "preparer", "reviewer", "outsider", "other"].map(role => [role, role + "@example.test"]));
-const providers = await createCloseBookProviders({ origin, recipients: Object.values(recipient), seedSample: false });
+const rotationRecipients = Array.from({ length: 31 }, (_, index) => `reminder-${index + 1}@example.test`);
+const testRecipients = [...Object.values(recipient), ...rotationRecipients];
+const providers = await createCloseBookProviders({ origin, recipients: testRecipients, seedSample: false });
 const password = randomBytes(24).toString("base64url") + "Aa1!";
 const name = "close-book-smoke-" + randomUUID();
 const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
@@ -147,7 +149,7 @@ async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title
   try {
     const page = await visit(context);
     const signIn = async (email) => {
-      await heading(page, "Sign in").waitFor();
+      await heading(page, "Welcome back").waitFor();
       await page.getByLabel("Email", { exact: true }).fill(email);
       await page.getByLabel("Password", { exact: true }).fill(password);
       await button(page, "Sign in").click();
@@ -165,9 +167,10 @@ async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title
     });
     await page.getByRole("button", { name: /Cash support\.csv/ }).click();
     assert.equal(await authorized.promise, 200);
-    await button(page, "Sign out").click();
+    await page.getByRole("button", { name: /Account menu for/ }).click();
+    await page.getByRole("menuitem", { name: "Sign out" }).click();
     await signIn(recipient.other);
-    await button(page, "Sign out").waitFor();
+    await page.getByRole("button", { name: /Account menu for/ }).waitFor();
     await expect(page.getByRole("button", { name: /Cash support\.csv/ })).toHaveCount(0);
     const delivered = page.waitForResponse(url);
     const download = page.waitForEvent("download", { timeout: 750 }).then(() => true, error => {
@@ -260,6 +263,89 @@ async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, out
   }
 }
 
+async function withReminderFixtures(fixtures, verify) {
+  const workspaceIds = fixtures.map(fixture => fixture.id);
+  const periodIds = [];
+  async function tickAndReadMail(accepted) {
+    const start = providers.messages.length;
+    const response = await providers.tick();
+    assert.equal(response.status, 200);
+    assert.deepEqual(await response.json(), { accepted, uncertain: 0 });
+    const messages = providers.messages.slice(start);
+    assert.equal(messages.length, accepted);
+    return messages;
+  }
+
+  try {
+    for (const fixture of fixtures) {
+      const owner = "reminder-" + fixture.id;
+      await pool.query("insert into workspaces(id,name,reminders) values($1,$2,true)", [fixture.id, fixture.title]);
+      await pool.query("insert into members(uid,workspace_id,email,name,role) values($1,$2,$3,'Fixture preparer','preparer')",
+        [owner, fixture.id, fixture.email]);
+      const { rows: [period] } = await pool.query(
+        "insert into periods(workspace_id,month) values($1,date_trunc('month',now() at time zone 'UTC')::date) returning id",
+        [fixture.id],
+      );
+      periodIds.push(period.id);
+      await pool.query(`insert into tasks(id,workspace_id,period_id,title,area,position,due_on,owner_id)
+        select (lpad(($6::int+n)::text,8,'0') || right($1::uuid::text,28))::uuid,
+          $1,$2,$3 || ' ' || n,'Cash',n,(now() at time zone 'UTC')::date+1,$4
+        from generate_series(1,$5::int) n`,
+      [fixture.id, period.id, fixture.title, owner, fixture.count, fixture.idOffset]);
+    }
+
+    await verify(tickAndReadMail);
+  } finally {
+    await pool.query("delete from activity where period_id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from reminders where task_id in (select id from tasks where period_id=any($1::uuid[]))", [periodIds]);
+    await pool.query("delete from tasks where period_id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from periods where id=any($1::uuid[])", [periodIds]);
+    await pool.query("delete from members where workspace_id=any($1::uuid[])", [workspaceIds]);
+    await pool.query("delete from workspaces where id=any($1::uuid[])", [workspaceIds]);
+  }
+}
+
+const reminderRecipient = message => message.Destination.ToAddresses[0];
+
+async function verifyReminderAllocation() {
+  // Keep backlog task IDs ahead of the second workspace's IDs in global order.
+  const fixtures = [
+    { id: randomUUID(), email: recipient.preparer, title: "Backlog fixture", count: 32, idOffset: 0 },
+    { id: randomUUID(), email: recipient.reviewer, title: "Second workspace fixture", count: 16, idOffset: 100 },
+  ];
+  await withReminderFixtures(fixtures, async tick => {
+    const first = await tick(30);
+    for (const fixture of fixtures) {
+      assert.equal(first.filter(message => reminderRecipient(message) === fixture.email).length, 15,
+        "Each workspace advances within the shared reminder batch");
+    }
+
+    const second = await tick(18);
+    assert.notEqual(reminderRecipient(first[0]), reminderRecipient(second[0]), "The next callback rotates which workspace goes first");
+    const acceptedSubjects = new Set([...first, ...second].map(message => message.Content.Simple.Subject.Data));
+    assert.equal(acceptedSubjects.size, 48, "Later callbacks do not resend accepted reminders");
+    await tick(0);
+  });
+}
+
+async function verifyReminderRotationPastBatch() {
+  const fixtures = rotationRecipients.map((email, index) => ({
+    id: randomUUID(), email, title: `Rotation workspace ${index + 1}`, count: 2, idOffset: 0,
+  }));
+  await withReminderFixtures(fixtures, async tick => {
+    const first = await tick(30);
+    const served = new Set(first.map(reminderRecipient));
+    assert.equal(served.size, 30, "The capped batch gives each reached workspace one turn");
+    const skipped = rotationRecipients.filter(email => !served.has(email));
+    assert.equal(skipped.length, 1, "The capped batch leaves exactly one workspace waiting");
+
+    // Each served workspace still has a second reminder pending.
+    const second = await tick(30);
+    assert.equal(reminderRecipient(second[0]), skipped[0],
+      "The next callback starts with the workspace skipped by the capped batch");
+  });
+}
+
 async function waitDatabase(url) {
   pool = new pg.Pool({ connectionString: url, connectionTimeoutMillis: 800 });
   for (let attempts = 0; attempts < 60; attempts++) {
@@ -282,7 +368,7 @@ try {
   await waitDatabase(database);
   const env = { ...process.env, ...providers.environment, DATABASE_URL: database, HOSTNAME: "127.0.0.1",
     PORT: String(appPort), CLOSE_BOOK_RUNTIME_SECRET: randomBytes(32).toString("base64url"),
-    CLOSE_BOOK_TEST_RECIPIENTS: Object.values(recipient).join(",") };
+    CLOSE_BOOK_TEST_RECIPIENTS: testRecipients.join(",") };
   execFileSync(process.execPath, [".neander/migrate.mjs"], { env, stdio: "inherit" });
   if (evidenceDir) await mkdir(evidenceDir, { recursive: true });
   child = await runApp(env);
@@ -291,7 +377,7 @@ try {
     ? { recordVideo: { dir: evidenceDir + "/video", size: { width: 1280, height: 800 } } } : {};
   const controller = await visit(await browser.newContext({ ...contextOptions, viewport: { width: 1440, height: 900 } }));
   await controller.goto(origin);
-  await heading(controller, "Sign in").waitFor();
+  await heading(controller, "Welcome back").waitFor();
   await inspect(controller, "01-sign-in-desktop");
   await signup(controller, recipient.controller);
   await heading(controller, "Create your close workspace").waitFor();
@@ -302,6 +388,9 @@ try {
   await controller.reload();
   await heading(controller, "Start your first close").waitFor();
   await inspect(controller, "02-persisted-workspace-desktop");
+  if (controller.viewportSize().width > 640) {
+    await verifySidebar(controller);
+  }
   await activate(controller, "Team");
   await heading(controller, "Team").waitFor();
 
@@ -335,13 +424,24 @@ try {
     "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Other controller", workspace: "Juniper Ledger" }) })
     .then(result => assert.equal(result.status, 201));
 
+  await controller.getByRole("tab", { name: "Pending invitations" }).click();
+  await expect(controller.getByRole("tabpanel")).toBeVisible();
+  await controller.getByRole("tab", { name: "Members" }).click();
+  await inspect(controller, "team-members");
+  await activate(controller, "Due-date reminders");
   await activate(controller, "Enable reminders");
   await controller.getByText("Reminders enabled.").waitFor();
+  await controller.keyboard.press("Escape");
   assert.equal(providers.schedule.ScheduleExpression, "rate(5 minutes)");
   await checkAPI("jobs/tick", null, 401, {});
   await activate(controller, "Close periods");
   await activate(controller, "Start period");
   await controller.getByLabel("Close month").fill("2026-11");
+  const searchTasks = controller.getByRole("searchbox", { name: "Search tasks" });
+  await searchTasks.fill("cash");
+  await activate(controller, "Clear matches");
+  await searchTasks.clear();
+  await expect(controller.getByRole("checkbox", { checked: true })).toHaveCount(6);
   await activate(controller, "Clear selection");
   await controller.getByRole("checkbox", { name: "Confirm operating cash balances" }).check();
   await inspect(controller, "03-start-period-dialog");
@@ -361,7 +461,12 @@ try {
   assert.ok(task);
   await activate(controller, "Assign task");
   const tomorrow = new Date(Date.now() + 86_400_000).toISOString().slice(0, 10);
-  await controller.getByLabel("Due date (UTC)").fill(tomorrow);
+  await controller.getByLabel("Due date (UTC)").click();
+  const calendar = controller.getByRole("dialog", { name: "Choose due date" });
+  await calendar.locator("select.rdp-years_dropdown").selectOption(tomorrow.slice(0, 4));
+  await calendar.locator("select.rdp-months_dropdown").selectOption(String(Number(tomorrow.slice(5, 7)) - 1));
+  await calendar.locator(`[data-day="${tomorrow}"] button`).click();
+  await expect(controller.locator('input[name="due"]')).toHaveValue(tomorrow);
   await pick(controller, "Preparer", "Eli Santos");
   await pick(controller, "Reviewer", "Nora Reed");
   await activate(controller, "Save assignment");
@@ -451,7 +556,7 @@ try {
   await reviewer.reload();
   await button(reviewer, "Sign off").press("Enter");
   await activate(reviewer, "Confirm sign-off");
-  await reviewer.getByText("Signed off by Nora Reed", { exact: false }).waitFor();
+  await expect(reviewer.locator("p").filter({ hasText: "Signed off by Nora Reed" })).toBeVisible();
   await inspect(reviewer, "06-signed-off");
 
   await controller.goto(origin + "/?period=" + uuid);
@@ -495,7 +600,8 @@ try {
   assert.deepEqual(Buffer.from(await download.arrayBuffer()), storageBytes);
   await other.close();
 
-  await button(controller, "Sign out").last().click();
+  await controller.getByRole("button", { name: /Account menu for/ }).click();
+  await controller.getByRole("menuitem", { name: "Sign out" }).click();
   await activate(controller, "Forgot password?");
   await controller.getByLabel("Email", { exact: true }).fill(recipient.controller);
   await activate(controller, "Send reset link");
@@ -547,6 +653,8 @@ try {
     }
   }
   await mailPage.close();
+  await verifyReminderAllocation();
+  await verifyReminderRotationPastBatch();
   assert.deepEqual(pageErrors, []);
   console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
   console.log("Screenshots:", screenshots.length);
@@ -556,4 +664,67 @@ try {
   await pool?.end();
   await providers.close();
   if (postgres) docker("rm", "--force", postgres);
+}
+
+async function verifySidebar(page) {
+  const url = page.url();
+  const header = page.locator("main > header");
+  const position = () => header.evaluate(el => [el.getBoundingClientRect().top, el.offsetHeight]);
+  const checkBrand = async (expanded) => {
+    const brand = page.locator(".close-brand");
+    const mark = brand.locator(".linear-workspace-mark");
+    await expect(mark).toHaveCSS("width", "28px");
+    await expect(mark).toHaveCSS("height", "28px");
+    await expect(mark).toHaveCSS("border-radius", "50%");
+    await expect(mark.locator("svg")).toHaveCSS("width", "16px");
+    const row = await brand.boundingBox();
+    const first = await page.locator("#close-navigation button").first().boundingBox();
+    assert.equal(row.height, 56);
+    assert.equal(first.y - row.y - row.height, 12);
+    if (expanded) {
+      const icon = await mark.boundingBox();
+      const name = await brand.locator(".truncate").boundingBox();
+      assert.equal(name.x - icon.x - icon.width, 8);
+    }
+  };
+  await checkBrand(true);
+  const baseline = await position();
+  assert.equal(baseline[1], 56);
+  const checkHeader = async () => {
+    await expect(header).toHaveCount(1);
+    await expect(page.locator(".linear-shell-chrome")).toHaveCount(0);
+    assert.deepEqual(await position(), baseline);
+    assert.equal(page.url(), url);
+  };
+  const nav = page.getByRole("navigation", { name: "Workspace navigation" });
+  const label = nav.getByText("Close periods", { exact: true });
+  await expect(label).toBeVisible();
+  await button(page, "Collapse sidebar").click();
+  await page.mouse.move(400, 150);
+  const toggle = button(page, "Expand sidebar");
+  const logo = toggle.locator(".linear-workspace-mark");
+  const expand = toggle.locator(":scope > svg");
+  await expect(logo).toBeVisible();
+  await expect(label).toBeHidden();
+  await checkBrand(false);
+  for (const name of ["Close periods", "Team"]) {
+    const item = nav.getByRole("button", { name });
+    await expect(item).toHaveAttribute("title", name);
+    await expect(item.locator("svg")).toBeVisible();
+  }
+  await expect(nav.getByRole("button", { name: "Close periods" })).toHaveAttribute("aria-current", "page");
+  await checkHeader();
+  await toggle.hover();
+  await expect(expand).toBeVisible();
+  await expect(logo).toBeHidden();
+  await checkHeader();
+  await page.mouse.move(400, 150);
+  await expect(logo).toBeVisible();
+  await page.keyboard.press("Tab");
+  await page.keyboard.press("Shift+Tab");
+  await expect(toggle).toBeFocused();
+  await expect(expand).toBeVisible();
+  await toggle.press("Enter");
+  await expect(label).toBeVisible();
+  await checkHeader();
 }
