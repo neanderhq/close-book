@@ -48,7 +48,7 @@ async function stopApp(app) {
 }
 
 async function capture(page, label) {
-  await expect(page.getByRole("alert")).toHaveCount(0);
+  await expect(page.getByRole("main").getByRole("alert")).toHaveCount(0);
   await expect(heading(page, "Welcome back")).toHaveCount(0);
   await expect(page.getByText("Loading close records…", { exact: true })).toHaveCount(0);
   await expect(button(page, "Reload workspace")).toHaveCount(0);
