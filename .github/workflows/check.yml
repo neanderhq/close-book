@@ -35,6 +35,16 @@ jobs:
       - run: pnpm verify
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:product
+      - name: Verify gallery repeatability
+        run: |
+          capture_dir="$(mktemp -d "${RUNNER_TEMP}/close-book-gallery.XXXXXX")"
+          trap 'rm -rf "$capture_dir"' EXIT
+          for run in first second; do
+            rm -rf .next .neander/screenshots
+            pnpm gallery
+            mv .neander/screenshots "$capture_dir/$run"
+          done
+          diff -rq "$capture_dir/first" "$capture_dir/second"
       - run: pnpm audit --prod --audit-level high
   production:
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'

@@ -35,4 +35,10 @@ pnpm test:product
 
 The product test exercises the production Next.js build with disposable PostgreSQL and loopback provider protocol fixtures. By default it starts an isolated Docker PostgreSQL container. The template runner exercises the built publishing image with fictional seed and a persistence check. Run `neander-template check` and `neander-template verify` with the pinned tooling from Clone Lab for catalog preparation.
 
+### Gallery
+
+Run `pnpm gallery` in a clean checkout after the frozen dependency install and Playwright Chromium setup above. Use the same Linux and Chromium versions as CI for pixel comparisons. The command builds the standalone app and uses Docker PostgreSQL, loopback providers, and the fictional Aster & Finch workspace. It shuts down the app and database when the capture finishes.
+
+The command writes the open close checklist, reviewer task, and closed period activity in manifest order to `.neander/screenshots/`. The Project checks workflow captures twice with fresh builds, databases, and browser sessions and compares the PNG files byte for byte. Add the hosted captures to the application PR for visual review before merging.
+
 `.neander/Dockerfile` pins Node and the managed `alpine-3-24` runtime base profile. Work in feature branches and use the required CI and protected-main workflow for changes. Keep application source private.
