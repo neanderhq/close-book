@@ -6,6 +6,7 @@ import { chromium, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import pg from "pg";
 import { freePort, waitReady } from "./test-server.mjs";
+import { button, heading, openTask, signIn, uploadEvidence } from "./support/browser-journeys.mjs";
 import { createCloseBookProviders } from "./support/close-book-providers.mjs";
 
 const appPort = await freePort();
@@ -38,8 +39,6 @@ async function stopApp(processHandle) {
   await new Promise(resolve => { processHandle.once("exit", resolve); processHandle.kill("SIGTERM"); });
 }
 
-function button(page, label) { return page.getByRole("button", { name: label, exact: true }); }
-function heading(page, label) { return page.getByRole("heading", { name: label, exact: true }); }
 async function activate(page, label) {
   const control = button(page, label);
   if (keyboard) {
@@ -138,24 +137,13 @@ async function signup(page, email, inviteUrl = origin) {
   await activate(page, "I verified my email");
 }
 
-async function openTask(page, title) {
-  await button(page, title).press("Enter");
-  await heading(page, title).waitFor();
-}
-
 async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title) {
   const context = await browser.newContext();
   const resume = Promise.withResolvers();
   try {
     const page = await visit(context);
-    const signIn = async (email) => {
-      await heading(page, "Welcome back").waitFor();
-      await page.getByLabel("Email", { exact: true }).fill(email);
-      await page.getByLabel("Password", { exact: true }).fill(password);
-      await button(page, "Sign in").click();
-    };
     await page.goto(taskUrl);
-    await signIn(recipient.reviewer);
+    await signIn(page, recipient.reviewer, password);
     await heading(page, title).waitFor();
     const url = origin + "/api/close/" + evidencePath;
     const authorized = Promise.withResolvers();
@@ -169,7 +157,7 @@ async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title
     assert.equal(await authorized.promise, 200);
     await page.getByRole("button", { name: /Account menu for/ }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
-    await signIn(recipient.other);
+    await signIn(page, recipient.other, password);
     await page.getByRole("button", { name: /Account menu for/ }).waitFor();
     await expect(page.getByRole("button", { name: /Cash support\.csv/ })).toHaveCount(0);
     const delivered = page.waitForResponse(url);
@@ -516,9 +504,7 @@ try {
   assert.equal(providers.objects.has(pendingObject), false);
   await verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside);
 
-  await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support.csv", mimeType: "text/csv", buffer: storageBytes });
-  await activate(preparer, "Upload evidence");
-  await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
+  await uploadEvidence(preparer, "Cash support.csv", storageBytes, activate);
 
   const persisted = await (await checkAPI(taskPath, preparerToken, 200)).json();
   assert.equal(persisted.files.length, 1);
@@ -548,9 +534,7 @@ try {
   await reviewer.getByText("Changes requested", { exact: true }).first().waitFor();
   await preparer.reload();
   await preparer.getByText("Reviewer feedback", { exact: true }).waitFor();
-  await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support revised.csv", mimeType: "text/csv", buffer: storageBytes });
-  await activate(preparer, "Upload evidence");
-  await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
+  await uploadEvidence(preparer, "Cash support revised.csv", storageBytes, activate);
   await activate(preparer, "Submit for review");
   await preparer.getByText("In review", { exact: true }).waitFor();
   await reviewer.reload();

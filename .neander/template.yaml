@@ -16,10 +16,10 @@ included:
   - Controller, preparer and reviewer workflows
   - Managed PostgreSQL migrations
   - Two fictional close periods for template verification
-thumbnail: template/thumbnail.png
+thumbnail: .neander/screenshots/cover.png
 screenshots:
-  - template/screenshots/task-review.png
-  - template/screenshots/period-history.png
+  - .neander/screenshots/task-review.png
+  - .neander/screenshots/period-history.png
 commands:
   install: [pnpm, install, --frozen-lockfile]
   check: [pnpm, run, check]
