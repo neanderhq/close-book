@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import pg from "pg";
@@ -15,11 +17,11 @@ const evidenceDir = process.env.CLOSE_BOOK_TEST_EVIDENCE;
 const recipient = Object.fromEntries(["controller", "preparer", "reviewer", "outsider", "other"].map(role => [role, role + "@example.test"]));
 const rotationRecipients = Array.from({ length: 31 }, (_, index) => `reminder-${index + 1}@example.test`);
 const testRecipients = [...Object.values(recipient), ...rotationRecipients];
-const providers = await createCloseBookProviders({ origin, recipients: testRecipients, seedSample: false });
+const providers = await createCloseBookProviders({ origin, recipients: testRecipients, seedSample: false, appPass: true });
 const password = randomBytes(24).toString("base64url") + "Aa1!";
 const name = "close-book-smoke-" + randomUUID();
 const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
-let browser, postgres, child, pool;
+let browser, postgres, child, pool, temporary;
 const screenshots = [];
 const phone = process.env.CLOSE_BOOK_ALL_PHONE === "1";
 const keyboard = process.env.CLOSE_BOOK_KEYBOARD === "1";
@@ -37,6 +39,70 @@ async function runApp(env) {
 async function stopApp(processHandle) {
   if (!processHandle || processHandle.exitCode !== null) return;
   await new Promise(resolve => { processHandle.once("exit", resolve); processHandle.kill("SIGTERM"); });
+}
+
+async function verifyPreviewAccountLinks(env, directory) {
+  const helper = join(directory, "preview-account-link.cjs");
+  const callsFile = join(directory, "preview-account-link-calls");
+  await writeFile(callsFile, "");
+  await writeFile(helper, `
+    const { appendFile } = require("node:fs/promises");
+    exports.requestPreviewAccountLink = async (purpose, email) => {
+      await appendFile(${JSON.stringify(callsFile)}, JSON.stringify({ purpose, email }) + "\\n");
+      if (email.startsWith("preview-reject-")) throw new Error("Fixture provider rejected the request");
+      return "preview-" + purpose + "-code";
+    };
+  `);
+  const previewEnv = { ...env, GCE_METADATA_HOST: providers.environment.FIREBASE_AUTH_EMULATOR_HOST,
+    METADATA_SERVER_DETECTION: "assume-present" };
+  delete previewEnv.NEANDER_AUTH_ACCOUNT_LINK_URL;
+  delete previewEnv.NEANDER_AUTH_CREDENTIAL_MODE;
+  delete previewEnv.NEANDER_PUBLISHED_RUNTIME_URL;
+  delete previewEnv.NEANDER_STARTING_KEY_FILE;
+
+  const expectedCalls = [];
+  const accountRequestCount = providers.accountRequests.length;
+  const workloadRequestCount = providers.workloadIdentityRequests;
+  for (const [scenario, path] of [["success", helper], ["reject", helper], ["missing", helper + ".missing"]]) {
+    const verifyEmail = `preview-${scenario}-verify@example.test`;
+    const resetEmail = `preview-${scenario}-reset@example.test`;
+    providers.createUser({ email: verifyEmail, verified: false });
+    providers.createUser({ email: resetEmail });
+    const token = await providers.tokenFor(verifyEmail);
+    const mailStart = providers.messages.length;
+    const preview = await runApp({ ...previewEnv, NEANDER_PREVIEW_ACCOUNT_LINK_HELPER: path,
+      CLOSE_BOOK_TEST_RECIPIENTS: [verifyEmail, resetEmail].join(",") });
+    try {
+      const verify = await fetch(origin + "/api/session", {
+        method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ action: "verify" }), signal: AbortSignal.timeout(8000),
+      });
+      assert.equal(verify.status, scenario === "success" ? 200 : 503, `Preview verification (${scenario})`);
+      const reset = await fetch(origin + "/api/session", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "reset", email: resetEmail }), signal: AbortSignal.timeout(8000),
+      });
+      assert.equal(reset.status, 200);
+      assert.deepEqual(await reset.json(), { requested: true });
+      if (scenario !== "missing") {
+        expectedCalls.push({ purpose: "verify", email: verifyEmail }, { purpose: "reset", email: resetEmail });
+      }
+      const calls = (await readFile(callsFile, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+      assert.deepEqual(calls, expectedCalls);
+      if (scenario === "success") {
+        const verification = await mail(verifyEmail, /^Verify/, mailStart);
+        const recovery = await mail(resetEmail, /^Reset/, mailStart);
+        assert.equal(new URL(verification.url).hash, "#mode=verify&code=preview-verify-code");
+        assert.equal(new URL(recovery.url).hash, "#mode=reset&code=preview-reset-code");
+      }
+      assert.equal(providers.messages.length - mailStart, scenario === "success" ? 2 : 0, `Preview mail (${scenario})`);
+      assert.equal(providers.accountRequests.length, accountRequestCount);
+      assert.equal(providers.workloadIdentityRequests, workloadRequestCount);
+    } finally {
+      await stopApp(preview);
+    }
+  }
+  console.log("Standalone Preview verification and reset used the mounted helper and failed closed on missing or rejected requests.");
 }
 
 async function activate(page, label) {
@@ -354,11 +420,16 @@ try {
     database = "postgresql://postgres:close-local@127.0.0.1:" + port + "/postgres";
   }
   await waitDatabase(database);
+  temporary = await mkdtemp(join(tmpdir(), "close-book-product-"));
+  const startingKeyFile = join(temporary, "starting-key");
+  await providers.writeStartingKey(startingKeyFile);
   const env = { ...process.env, ...providers.environment, DATABASE_URL: database, HOSTNAME: "127.0.0.1",
+    NEANDER_STARTING_KEY_FILE: startingKeyFile,
     PORT: String(appPort), CLOSE_BOOK_RUNTIME_SECRET: randomBytes(32).toString("base64url"),
     CLOSE_BOOK_TEST_RECIPIENTS: testRecipients.join(",") };
   execFileSync(process.execPath, [".neander/migrate.mjs"], { env, stdio: "inherit" });
   if (evidenceDir) await mkdir(evidenceDir, { recursive: true });
+  await verifyPreviewAccountLinks(env, temporary);
   child = await runApp(env);
   browser = await chromium.launch({ headless: true });
   const contextOptions = evidenceDir && process.env.CLOSE_BOOK_RECORD_VIDEO === "1"
@@ -643,11 +714,15 @@ try {
   console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
   console.log("Screenshots:", screenshots.length);
 } finally {
-  await browser?.close();
-  await stopApp(child);
-  await pool?.end();
-  await providers.close();
-  if (postgres) docker("rm", "--force", postgres);
+  try {
+    await browser?.close();
+    await stopApp(child);
+    await pool?.end();
+    await providers.close();
+    if (postgres) docker("rm", "--force", postgres);
+  } finally {
+    if (temporary) await rm(temporary, { recursive: true, force: true });
+  }
 }
 
 async function verifySidebar(page) {

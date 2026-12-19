@@ -7,7 +7,7 @@ import { setTimeout as pause } from "node:timers/promises";
 import { chromium, expect } from "@playwright/test";
 import pg from "pg";
 import sample from "../fixtures/close-book-sample.json" with { type: "json" };
-import { button, heading, openTask, signIn, uploadEvidence } from "./support/browser-journeys.mjs";
+import { button, heading, signIn, uploadEvidence } from "./support/browser-journeys.mjs";
 import { createCloseBookProviders } from "./support/close-book-providers.mjs";
 import { assertGalleryPaths } from "./support/gallery-manifest.mjs";
 import { freePort, waitReady } from "./test-server.mjs";
@@ -111,7 +111,10 @@ async function renderGallery(browser, origin, providers) {
   const title = "Confirm expense completeness";
   const evidenceName = "november-expense-support.csv";
   const preparer = await visit("preparer");
-  await openTask(preparer, title);
+  // Use an actionable click while the workspace moves focus to its period heading.
+  await button(preparer, title).click();
+  await expect(preparer).toHaveURL(url => url.searchParams.has("task"));
+  await expect(heading(preparer, title)).toBeVisible();
   await uploadEvidence(preparer, evidenceName, Buffer.from("category,total\nTravel,125\nSupplies,75\n"));
   await button(preparer, "Submit for review").click();
   await expect(preparer.getByText("In review", { exact: true })).toBeVisible();

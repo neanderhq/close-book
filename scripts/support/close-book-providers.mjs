@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { CRC32C } from "@google-cloud/storage";
 import sample from "../../fixtures/close-book-sample.json" with { type: "json" };
@@ -52,7 +53,7 @@ function unpackUpload(request, payload) {
   return payload.subarray(dataStart, dataEnd);
 }
 
-export async function createCloseBookProviders({ origin, containerUrl = value => value, seedSample = true, recipients = [] }) {
+export async function createCloseBookProviders({ origin, containerUrl = value => value, seedSample = true, recipients = [], appPass = false }) {
   assert.match(origin, /^http:\/\/127\.0\.0\.1:\d+$/, "Provider fixtures require a disposable loopback app");
   const users = new Map();
   const codes = new Map();
@@ -63,8 +64,10 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   const uploads = new Map();
   const messages = [];
   const accountRequests = [];
+  const startingKey = randomBytes(32).toString("base64url");
   const accepted = new Set(recipients);
   const seededPassword = randomBytes(24).toString("base64url") + "-A1";
+  let workloadIdentityRequests = 0;
   let schedule;
   let nextSend = "accepted";
   let pausedUpload;
@@ -166,8 +169,14 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
       if (path.pathname.startsWith("/identitytoolkit.googleapis.com/") || path.pathname.startsWith("/securetoken.googleapis.com/")) {
         return await identity(request, response, path.pathname);
       }
+      if (path.pathname.startsWith("/computeMetadata/")) {
+        workloadIdentityRequests++;
+        return send(response, 404, { error: { message: "Workload identity is unavailable" } });
+      }
       if (path.pathname === accountPath && request.method === "POST") {
-        assert.equal(request.headers.authorization, undefined, "The loopback emulator uses its own fixture endpoint");
+        const expectedAuthorization = appPass ? "Bearer " + startingKey : undefined;
+        assert.ok(request.headers.authorization === expectedAuthorization,
+          "Managed account-link request must use the fixture credential mode");
         const data = JSON.parse((await bytes(request)).toString());
         assert.deepEqual(Object.keys(data).sort(), ["email", "purpose"]);
         assert.ok(["verify", "reset"].includes(data.purpose));
@@ -276,7 +285,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
     NEANDER_AUTH_DOMAIN: project + ".example.test", NEANDER_AUTH_API_KEY: "close-book-fixture",
     NEANDER_AUTH_PROVIDERS: "password", FIREBASE_AUTH_EMULATOR_HOST: binding.host,
     NEANDER_AUTH_ACCOUNT_LINK_URL: new URL(accountPath, binding).href,
-    GCE_METADATA_HOST: binding.host, METADATA_SERVER_DETECTION: "assume-present",
+    ...(appPass ? { NEANDER_AUTH_CREDENTIAL_MODE: "app-pass", NEANDER_PUBLISHED_RUNTIME_URL: binding.origin } : {}),
     AWS_ENDPOINT_URL: binding.href, AWS_REGION: region,
     AWS_ACCESS_KEY_ID: "fixture-key", AWS_SECRET_ACCESS_KEY: "fixture-secret",
     AWS_SES_CONFIGURATION_SET: tenant, NEANDER_EMAIL_FROM: sender, AWS_SCHEDULER_GROUP: tenant,
@@ -287,6 +296,8 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   };
   return {
     environment, accountRequests, messages, objects, uploadStarts, seededPassword, createUser,
+    writeStartingKey: (path, mode = 0o600) => writeFile(path, startingKey, { mode, flag: "wx" }),
+    get workloadIdentityRequests() { return workloadIdentityRequests; },
     get schedule() { return schedule; },
     failNextSend: result => { nextSend = result; },
     pauseNextUpload() {

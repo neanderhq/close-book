@@ -48,6 +48,8 @@ test("shared account links are scoped to the mounted credential and never use a 
   assert.equal(calls.mock.callCount(), 5);
   delete process.env.NEANDER_AUTH_ACCOUNT_LINK_URL;
   delete process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  delete process.env.NEANDER_PUBLISHED_RUNTIME_URL;
+  delete process.env.NEANDER_STARTING_KEY_FILE;
   process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER = helper;
   assert.equal(await managedAccountCode("verify", "owner@example.test"), "preview-code");
   assert.equal(await reset(), null);
