@@ -166,19 +166,8 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
       if (path.pathname.startsWith("/identitytoolkit.googleapis.com/") || path.pathname.startsWith("/securetoken.googleapis.com/")) {
         return await identity(request, response, path.pathname);
       }
-      const audience = "http://" + request.headers.host + accountPath;
-      if (path.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
-        assert.equal(request.headers["metadata-flavor"], "Google");
-        assert.equal(path.searchParams.get("audience"), audience);
-        const payload = encoded({ aud: audience, exp: Math.floor(Date.now() / 1000) + 3600, sub: "123456" });
-        response.writeHead(200, { "metadata-flavor": "Google" });
-        return response.end("close-book-fixture." + payload + ".signature");
-      }
       if (path.pathname === accountPath && request.method === "POST") {
-        const match = /^Bearer close-book-fixture\.([\w-]+)\.signature$/.exec(request.headers.authorization ?? "");
-        assert.ok(match, "Managed account-link request should use the workload credential");
-        const claims = JSON.parse(Buffer.from(match[1], "base64url").toString());
-        assert.equal(claims.aud, audience);
+        assert.equal(request.headers.authorization, undefined, "The loopback emulator uses its own fixture endpoint");
         const data = JSON.parse((await bytes(request)).toString());
         assert.deepEqual(Object.keys(data).sort(), ["email", "purpose"]);
         assert.ok(["verify", "reset"].includes(data.purpose));
