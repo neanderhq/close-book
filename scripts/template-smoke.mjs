@@ -24,6 +24,8 @@ const origin = listen.origin;
 const name = "close-book-template-" + randomUUID();
 const temporary = await mkdtemp(join(tmpdir(), "close-book-template-"));
 const bundle = join(temporary, "environment");
+const startingKeyFile = join(temporary, "starting-key");
+const mountedStartingKey = "/run/secrets/neander_starting_key";
 const hostNetwork = process.platform === "linux";
 const networking = hostNetwork ? ["--network", "host"] : ["--publish", `127.0.0.1:${listen.port}:8080`];
 let providers;
@@ -61,14 +63,17 @@ async function ready() {
 
 try {
   providers = await createCloseBookProviders({ origin, containerUrl });
+  await providers.writeStartingKey(startingKeyFile, 0o444);
   await writeFile(bundle, lines({
     ...providers.environment, DATABASE_URL: containerUrl(database), CLOSE_BOOK_RUNTIME_SECRET: secret,
+    NEANDER_STARTING_KEY_FILE: mountedStartingKey,
     ...(hostNetwork ? { PORT: listen.port, HOSTNAME: listen.hostname } : {}),
   }), { mode: 0o444 });
   containerAttempted = true;
   await exec("docker", [
     "run", "--detach", "--pull=never", "--init", "--name", name, ...networking,
-    "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`, image,
+    "--mount", `type=bind,source=${bundle},target=/run/secrets/neander_environment,readonly`,
+    "--mount", `type=bind,source=${startingKeyFile},target=${mountedStartingKey},readonly`, image,
   ], { timeout: 60_000 });
   await ready();
 

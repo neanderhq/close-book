@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir } from "node:fs/promises";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import pg from "pg";
@@ -18,7 +20,7 @@ const providers = await createCloseBookProviders({ origin, recipients: testRecip
 const password = randomBytes(24).toString("base64url") + "Aa1!";
 const name = "close-book-smoke-" + randomUUID();
 const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
-let browser, postgres, child, pool;
+let browser, postgres, child, pool, temporary;
 const screenshots = [];
 const phone = process.env.CLOSE_BOOK_ALL_PHONE === "1";
 const keyboard = process.env.CLOSE_BOOK_KEYBOARD === "1";
@@ -366,7 +368,11 @@ try {
     database = "postgresql://postgres:close-local@127.0.0.1:" + port + "/postgres";
   }
   await waitDatabase(database);
+  temporary = await mkdtemp(join(tmpdir(), "close-book-product-"));
+  const startingKeyFile = join(temporary, "starting-key");
+  await providers.writeStartingKey(startingKeyFile);
   const env = { ...process.env, ...providers.environment, DATABASE_URL: database, HOSTNAME: "127.0.0.1",
+    NEANDER_STARTING_KEY_FILE: startingKeyFile,
     PORT: String(appPort), CLOSE_BOOK_RUNTIME_SECRET: randomBytes(32).toString("base64url"),
     CLOSE_BOOK_TEST_RECIPIENTS: testRecipients.join(",") };
   execFileSync(process.execPath, [".neander/migrate.mjs"], { env, stdio: "inherit" });
@@ -659,11 +665,15 @@ try {
   console.log("Passed Close Book first use, invitation, evidence, reminders, review, close, carry-forward, restart, recovery, and selected accessibility states.");
   console.log("Screenshots:", screenshots.length);
 } finally {
-  await browser?.close();
-  await stopApp(child);
-  await pool?.end();
-  await providers.close();
-  if (postgres) docker("rm", "--force", postgres);
+  try {
+    await browser?.close();
+    await stopApp(child);
+    await pool?.end();
+    await providers.close();
+    if (postgres) docker("rm", "--force", postgres);
+  } finally {
+    if (temporary) await rm(temporary, { recursive: true, force: true });
+  }
 }
 
 async function verifySidebar(page) {

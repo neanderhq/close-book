@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { writeFile } from "node:fs/promises";
 import { createServer } from "node:http";
 import { CRC32C } from "@google-cloud/storage";
 import sample from "../../fixtures/close-book-sample.json" with { type: "json" };
@@ -63,6 +64,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   const uploads = new Map();
   const messages = [];
   const accountRequests = [];
+  const startingKey = randomBytes(32).toString("base64url");
   const accepted = new Set(recipients);
   const seededPassword = randomBytes(24).toString("base64url") + "-A1";
   let schedule;
@@ -166,19 +168,9 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
       if (path.pathname.startsWith("/identitytoolkit.googleapis.com/") || path.pathname.startsWith("/securetoken.googleapis.com/")) {
         return await identity(request, response, path.pathname);
       }
-      const audience = "http://" + request.headers.host + accountPath;
-      if (path.pathname === "/computeMetadata/v1/instance/service-accounts/default/identity") {
-        assert.equal(request.headers["metadata-flavor"], "Google");
-        assert.equal(path.searchParams.get("audience"), audience);
-        const payload = encoded({ aud: audience, exp: Math.floor(Date.now() / 1000) + 3600, sub: "123456" });
-        response.writeHead(200, { "metadata-flavor": "Google" });
-        return response.end("close-book-fixture." + payload + ".signature");
-      }
       if (path.pathname === accountPath && request.method === "POST") {
-        const match = /^Bearer close-book-fixture\.([\w-]+)\.signature$/.exec(request.headers.authorization ?? "");
-        assert.ok(match, "Managed account-link request should use the workload credential");
-        const claims = JSON.parse(Buffer.from(match[1], "base64url").toString());
-        assert.equal(claims.aud, audience);
+        assert.ok(request.headers.authorization === "Bearer " + startingKey,
+          "Managed account-link request should use the mounted fixture key");
         const data = JSON.parse((await bytes(request)).toString());
         assert.deepEqual(Object.keys(data).sort(), ["email", "purpose"]);
         assert.ok(["verify", "reset"].includes(data.purpose));
@@ -287,7 +279,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
     NEANDER_AUTH_DOMAIN: project + ".example.test", NEANDER_AUTH_API_KEY: "close-book-fixture",
     NEANDER_AUTH_PROVIDERS: "password", FIREBASE_AUTH_EMULATOR_HOST: binding.host,
     NEANDER_AUTH_ACCOUNT_LINK_URL: new URL(accountPath, binding).href,
-    GCE_METADATA_HOST: binding.host, METADATA_SERVER_DETECTION: "assume-present",
+    NEANDER_AUTH_CREDENTIAL_MODE: "app-pass", NEANDER_PUBLISHED_RUNTIME_URL: binding.origin,
     AWS_ENDPOINT_URL: binding.href, AWS_REGION: region,
     AWS_ACCESS_KEY_ID: "fixture-key", AWS_SECRET_ACCESS_KEY: "fixture-secret",
     AWS_SES_CONFIGURATION_SET: tenant, NEANDER_EMAIL_FROM: sender, AWS_SCHEDULER_GROUP: tenant,
@@ -298,6 +290,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
   };
   return {
     environment, accountRequests, messages, objects, uploadStarts, seededPassword, createUser,
+    writeStartingKey: (path, mode = 0o600) => writeFile(path, startingKey, { mode, flag: "wx" }),
     get schedule() { return schedule; },
     failNextSend: result => { nextSend = result; },
     pauseNextUpload() {
