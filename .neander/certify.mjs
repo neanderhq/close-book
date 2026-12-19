@@ -60,20 +60,12 @@ assert.equal(await ready.text(), '');
 assert.equal(ready.headers.has('set-cookie'), false);
 assert.deepEqual(await (await app('/api/ready')).json(), { status: 'ready' });
 
-async function withSecondInbox(test) {
-  const domains = await mail('/domains');
-  const domain = domains['hydra:member'].find(row => row.isActive && !row.isPrivate)?.domain;
-  assert.ok(domain, 'Require a staging mailbox domain');
-  const credentials = { address: 'cert-' + randomUUID() + '@' + domain, password: randomUUID() };
-  const { id } = await mail('/accounts', null, { method: 'POST', body: credentials, status: 201 });
-  assert.ok(id, 'Mailbox creation returns an ID');
-  const { token } = await mail('/token', null, { method: 'POST', body: credentials });
-  try {
-    return await test({ address: credentials.address, token });
-  } finally {
-    await mail('/accounts/' + encodeURIComponent(id), token, { method: 'DELETE', status: 204 });
-  }
-}
+const preparerBox = {
+  address: process.env.NEANDER_CERTIFICATION_EDITOR_INBOX,
+  token: process.env.NEANDER_CERTIFICATION_EDITOR_MAIL_TOKEN,
+};
+assert.ok(preparerBox.address && preparerBox.token, 'Require the run-scoped preparer inbox');
+assert.notEqual(preparerBox.address, inbox.address);
 
 async function identity(config, operation, body) {
   assert.ok(config?.apiKey && config.tenantId, 'Require this app’s managed identity configuration');
@@ -113,7 +105,7 @@ async function enroll(box) {
 }
 
 await app('/api/close/dashboard', { status: 401 });
-const receipt = await withSecondInbox(async preparerBox => {
+const receipt = await (async () => {
   const controller = await enroll(inbox);
   const workspace = 'Fictional Close Book team ' + randomUUID();
   const { member: owner } = await (await post('/api/session',
@@ -161,6 +153,6 @@ const receipt = await withSecondInbox(async preparerBox => {
   } finally {
     await post('/api/close/settings/reminders', { enabled: false }, controller.token);
   }
-});
+})();
 
 await writeFile(process.argv[2], JSON.stringify(receipt));
