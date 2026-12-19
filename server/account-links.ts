@@ -1,7 +1,9 @@
 import { readFile } from "node:fs/promises";
 import { createRequire } from "node:module";
+import { isAbsolute } from "node:path";
 import { z } from "zod";
 
+const requireRuntime = createRequire("/run/secrets/package.json");
 const accountLinkPath = "/cloud/auth/account-link";
 const result = z.discriminatedUnion("status", [
   z.strictObject({ status: z.literal("issued"), code: z.string().regex(/^[!-~]{1,2048}$/) }),
@@ -10,30 +12,41 @@ const result = z.discriminatedUnion("status", [
 
 type Purpose = "verify" | "reset";
 
-async function publishedAccountCode(endpointUrl: string | undefined, purpose: Purpose, email: string) {
-  const keyFile = process.env.NEANDER_STARTING_KEY_FILE;
-  if (process.env.NEANDER_AUTH_CREDENTIAL_MODE !== "app-pass" || !keyFile) {
-    throw new Error("Published account-link credentials are unavailable");
-  }
-
-  const runtime = new URL(process.env.NEANDER_PUBLISHED_RUNTIME_URL ?? "");
-  const endpoint = new URL(endpointUrl ?? "");
-  // The built-app fixture runs on the host or across the Docker host bridge.
-  const localFixture = runtime.protocol === "http:"
-    && ["127.0.0.1", "host.docker.internal"].includes(runtime.hostname)
-    && runtime.host === process.env.FIREBASE_AUTH_EMULATOR_HOST
+function isLocalFixture(url: URL) {
+  return url.protocol === "http:"
+    && ["127.0.0.1", "host.docker.internal"].includes(url.hostname)
+    && url.host === process.env.FIREBASE_AUTH_EMULATOR_HOST
     && /^http:\/\/(?:localhost|127\.0\.0\.1):\d+$/.test(process.env.CLOSE_BOOK_ORIGIN ?? "");
-  if ((runtime.protocol !== "https:" && !localFixture) || runtime.href !== runtime.origin + "/"
-    || endpoint.href !== new URL(accountLinkPath, runtime).href) {
-    throw new Error("Invalid published account-link endpoint");
-  }
+}
 
-  const key = (await readFile(keyFile, "utf8")).trim();
-  if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Invalid published runtime starting key");
+async function accountLinkRequest(endpointUrl: string | undefined, purpose: Purpose, email: string) {
+  const endpoint = new URL(endpointUrl ?? "");
+  const runtimeUrl = process.env.NEANDER_PUBLISHED_RUNTIME_URL;
+  const mode = process.env.NEANDER_AUTH_CREDENTIAL_MODE;
+  const headers: Record<string, string> = { "content-type": "application/json" };
+
+  // Gallery fixtures can issue codes directly without a published runtime.
+  if (mode === undefined && runtimeUrl === undefined && isLocalFixture(endpoint)) {
+    if (endpoint.href !== new URL(accountLinkPath, endpoint.origin).href) {
+      throw new Error("Invalid fixture account-link endpoint");
+    }
+  } else {
+    const keyFile = process.env.NEANDER_STARTING_KEY_FILE;
+    if (mode !== "app-pass" || !keyFile) throw new Error("Published account-link credentials are unavailable");
+    const runtime = new URL(runtimeUrl ?? "");
+    if ((runtime.protocol !== "https:" && !isLocalFixture(runtime)) || runtime.href !== runtime.origin + "/"
+      || endpoint.href !== new URL(accountLinkPath, runtime).href) {
+      throw new Error("Invalid published account-link endpoint");
+    }
+
+    const key = (await readFile(keyFile, "utf8")).trim();
+    if (!/^[A-Za-z0-9_-]{43}$/.test(key)) throw new Error("Invalid published runtime starting key");
+    headers.authorization = "Bearer " + key;
+  }
 
   const response = await fetch(endpoint, {
     method: "POST",
-    headers: { authorization: "Bearer " + key, "content-type": "application/json" },
+    headers,
     body: JSON.stringify({ purpose, email }),
     cache: "no-store",
     redirect: "error",
@@ -48,13 +61,13 @@ export async function managedAccountCode(purpose: Purpose, email: string) {
   try {
     const endpoint = process.env.NEANDER_AUTH_ACCOUNT_LINK_URL;
     if (endpoint !== undefined || process.env.NEANDER_PUBLISHED_RUNTIME_URL !== undefined
-      || process.env.NEANDER_AUTH_CREDENTIAL_MODE === "app-pass") {
-      return await publishedAccountCode(endpoint, purpose, email);
+      || process.env.NEANDER_AUTH_CREDENTIAL_MODE !== undefined) {
+      return await accountLinkRequest(endpoint, purpose, email);
     }
 
     const previewHelper = process.env.NEANDER_PREVIEW_ACCOUNT_LINK_HELPER;
-    if (!previewHelper) throw new Error("Preview account-link helper is unavailable");
-    const { requestPreviewAccountLink } = createRequire(previewHelper)(previewHelper) as {
+    if (!previewHelper || !isAbsolute(previewHelper)) throw new Error("Preview account-link helper is unavailable");
+    const { requestPreviewAccountLink } = requireRuntime(previewHelper) as {
       requestPreviewAccountLink(purpose: Purpose, email: string): Promise<string | null>;
     };
     const code = await requestPreviewAccountLink(purpose, email);

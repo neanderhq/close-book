@@ -35,6 +35,24 @@ jobs:
       - run: pnpm verify
       - run: pnpm exec playwright install --with-deps chromium
       - run: pnpm test:product
+      - name: Verify gallery repeatability
+        run: |
+          capture_dir="$(mktemp -d "${RUNNER_TEMP}/close-book-gallery.XXXXXX")"
+          trap 'rm -rf "$capture_dir"' EXIT
+          rm -rf .next .neander/screenshots
+          pnpm gallery
+          mv .neander/screenshots "$capture_dir/first"
+          rm -rf .next
+          pnpm gallery
+          diff -rq "$capture_dir/first" .neander/screenshots
+      - name: Upload verified gallery captures
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: close-book-gallery
+          path: .neander/screenshots/*.png
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 7
       - run: pnpm audit --prod --audit-level high
   production:
     if: github.event_name != 'push' || github.ref != 'refs/heads/main'

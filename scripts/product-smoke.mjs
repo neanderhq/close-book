@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawn } from "node:child_process";
 import { randomBytes, randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { chromium, expect } from "@playwright/test";
 import { AxeBuilder } from "@axe-core/playwright";
 import pg from "pg";
 import { freePort, waitReady } from "./test-server.mjs";
+import { button, heading, openTask, signIn, uploadEvidence } from "./support/browser-journeys.mjs";
 import { createCloseBookProviders } from "./support/close-book-providers.mjs";
 
 const appPort = await freePort();
@@ -16,7 +17,7 @@ const evidenceDir = process.env.CLOSE_BOOK_TEST_EVIDENCE;
 const recipient = Object.fromEntries(["controller", "preparer", "reviewer", "outsider", "other"].map(role => [role, role + "@example.test"]));
 const rotationRecipients = Array.from({ length: 31 }, (_, index) => `reminder-${index + 1}@example.test`);
 const testRecipients = [...Object.values(recipient), ...rotationRecipients];
-const providers = await createCloseBookProviders({ origin, recipients: testRecipients, seedSample: false });
+const providers = await createCloseBookProviders({ origin, recipients: testRecipients, seedSample: false, appPass: true });
 const password = randomBytes(24).toString("base64url") + "Aa1!";
 const name = "close-book-smoke-" + randomUUID();
 const storageBytes = Buffer.from("month,account,amount\nNovember,Operating cash,5000\n");
@@ -40,8 +41,70 @@ async function stopApp(processHandle) {
   await new Promise(resolve => { processHandle.once("exit", resolve); processHandle.kill("SIGTERM"); });
 }
 
-function button(page, label) { return page.getByRole("button", { name: label, exact: true }); }
-function heading(page, label) { return page.getByRole("heading", { name: label, exact: true }); }
+async function verifyPreviewAccountLinks(env, directory) {
+  const helper = join(directory, "preview-account-link.cjs");
+  const callsFile = join(directory, "preview-account-link-calls");
+  await writeFile(callsFile, "");
+  await writeFile(helper, `
+    const { appendFile } = require("node:fs/promises");
+    exports.requestPreviewAccountLink = async (purpose, email) => {
+      await appendFile(${JSON.stringify(callsFile)}, JSON.stringify({ purpose, email }) + "\\n");
+      if (email.startsWith("preview-reject-")) throw new Error("Fixture provider rejected the request");
+      return "preview-" + purpose + "-code";
+    };
+  `);
+  const previewEnv = { ...env, GCE_METADATA_HOST: providers.environment.FIREBASE_AUTH_EMULATOR_HOST,
+    METADATA_SERVER_DETECTION: "assume-present" };
+  delete previewEnv.NEANDER_AUTH_ACCOUNT_LINK_URL;
+  delete previewEnv.NEANDER_AUTH_CREDENTIAL_MODE;
+  delete previewEnv.NEANDER_PUBLISHED_RUNTIME_URL;
+  delete previewEnv.NEANDER_STARTING_KEY_FILE;
+
+  const expectedCalls = [];
+  const accountRequestCount = providers.accountRequests.length;
+  const workloadRequestCount = providers.workloadIdentityRequests;
+  for (const [scenario, path] of [["success", helper], ["reject", helper], ["missing", helper + ".missing"]]) {
+    const verifyEmail = `preview-${scenario}-verify@example.test`;
+    const resetEmail = `preview-${scenario}-reset@example.test`;
+    providers.createUser({ email: verifyEmail, verified: false });
+    providers.createUser({ email: resetEmail });
+    const token = await providers.tokenFor(verifyEmail);
+    const mailStart = providers.messages.length;
+    const preview = await runApp({ ...previewEnv, NEANDER_PREVIEW_ACCOUNT_LINK_HELPER: path,
+      CLOSE_BOOK_TEST_RECIPIENTS: [verifyEmail, resetEmail].join(",") });
+    try {
+      const verify = await fetch(origin + "/api/session", {
+        method: "POST", headers: { authorization: "Bearer " + token, "content-type": "application/json" },
+        body: JSON.stringify({ action: "verify" }), signal: AbortSignal.timeout(8000),
+      });
+      assert.equal(verify.status, scenario === "success" ? 200 : 503, `Preview verification (${scenario})`);
+      const reset = await fetch(origin + "/api/session", {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ action: "reset", email: resetEmail }), signal: AbortSignal.timeout(8000),
+      });
+      assert.equal(reset.status, 200);
+      assert.deepEqual(await reset.json(), { requested: true });
+      if (scenario !== "missing") {
+        expectedCalls.push({ purpose: "verify", email: verifyEmail }, { purpose: "reset", email: resetEmail });
+      }
+      const calls = (await readFile(callsFile, "utf8")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+      assert.deepEqual(calls, expectedCalls);
+      if (scenario === "success") {
+        const verification = await mail(verifyEmail, /^Verify/, mailStart);
+        const recovery = await mail(resetEmail, /^Reset/, mailStart);
+        assert.equal(new URL(verification.url).hash, "#mode=verify&code=preview-verify-code");
+        assert.equal(new URL(recovery.url).hash, "#mode=reset&code=preview-reset-code");
+      }
+      assert.equal(providers.messages.length - mailStart, scenario === "success" ? 2 : 0, `Preview mail (${scenario})`);
+      assert.equal(providers.accountRequests.length, accountRequestCount);
+      assert.equal(providers.workloadIdentityRequests, workloadRequestCount);
+    } finally {
+      await stopApp(preview);
+    }
+  }
+  console.log("Standalone Preview verification and reset used the mounted helper and failed closed on missing or rejected requests.");
+}
+
 async function activate(page, label) {
   const control = button(page, label);
   if (keyboard) {
@@ -140,24 +203,13 @@ async function signup(page, email, inviteUrl = origin) {
   await activate(page, "I verified my email");
 }
 
-async function openTask(page, title) {
-  await button(page, title).press("Enter");
-  await heading(page, title).waitFor();
-}
-
 async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title) {
   const context = await browser.newContext();
   const resume = Promise.withResolvers();
   try {
     const page = await visit(context);
-    const signIn = async (email) => {
-      await heading(page, "Welcome back").waitFor();
-      await page.getByLabel("Email", { exact: true }).fill(email);
-      await page.getByLabel("Password", { exact: true }).fill(password);
-      await button(page, "Sign in").click();
-    };
     await page.goto(taskUrl);
-    await signIn(recipient.reviewer);
+    await signIn(page, recipient.reviewer, password);
     await heading(page, title).waitFor();
     const url = origin + "/api/close/" + evidencePath;
     const authorized = Promise.withResolvers();
@@ -171,7 +223,7 @@ async function verifyEvidenceAccountSwitch(browser, taskUrl, evidencePath, title
     assert.equal(await authorized.promise, 200);
     await page.getByRole("button", { name: /Account menu for/ }).click();
     await page.getByRole("menuitem", { name: "Sign out" }).click();
-    await signIn(recipient.other);
+    await signIn(page, recipient.other, password);
     await page.getByRole("button", { name: /Account menu for/ }).waitFor();
     await expect(page.getByRole("button", { name: /Cash support\.csv/ })).toHaveCount(0);
     const delivered = page.waitForResponse(url);
@@ -377,6 +429,7 @@ try {
     CLOSE_BOOK_TEST_RECIPIENTS: testRecipients.join(",") };
   execFileSync(process.execPath, [".neander/migrate.mjs"], { env, stdio: "inherit" });
   if (evidenceDir) await mkdir(evidenceDir, { recursive: true });
+  await verifyPreviewAccountLinks(env, temporary);
   child = await runApp(env);
   browser = await chromium.launch({ headless: true });
   const contextOptions = evidenceDir && process.env.CLOSE_BOOK_RECORD_VIDEO === "1"
@@ -522,9 +575,7 @@ try {
   assert.equal(providers.objects.has(pendingObject), false);
   await verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside);
 
-  await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support.csv", mimeType: "text/csv", buffer: storageBytes });
-  await activate(preparer, "Upload evidence");
-  await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
+  await uploadEvidence(preparer, "Cash support.csv", storageBytes, activate);
 
   const persisted = await (await checkAPI(taskPath, preparerToken, 200)).json();
   assert.equal(persisted.files.length, 1);
@@ -554,9 +605,7 @@ try {
   await reviewer.getByText("Changes requested", { exact: true }).first().waitFor();
   await preparer.reload();
   await preparer.getByText("Reviewer feedback", { exact: true }).waitFor();
-  await preparer.getByLabel("Supporting file (up to 5 MB)").setInputFiles({ name: "Cash support revised.csv", mimeType: "text/csv", buffer: storageBytes });
-  await activate(preparer, "Upload evidence");
-  await preparer.getByText("Evidence uploaded.", { exact: true }).waitFor();
+  await uploadEvidence(preparer, "Cash support revised.csv", storageBytes, activate);
   await activate(preparer, "Submit for review");
   await preparer.getByText("In review", { exact: true }).waitFor();
   await reviewer.reload();

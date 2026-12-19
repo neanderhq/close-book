@@ -62,7 +62,7 @@ async function ready() {
 }
 
 try {
-  providers = await createCloseBookProviders({ origin, containerUrl });
+  providers = await createCloseBookProviders({ origin, containerUrl, appPass: true });
   await providers.writeStartingKey(startingKeyFile, 0o444);
   await writeFile(bundle, lines({
     ...providers.environment, DATABASE_URL: containerUrl(database), CLOSE_BOOK_RUNTIME_SECRET: secret,
