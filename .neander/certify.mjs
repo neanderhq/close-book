@@ -96,7 +96,7 @@ async function enroll(box) {
   await post('/api/session', { action: 'verify' }, account.idToken);
   const path = '/account-action';
   const isVerification = url => new URLSearchParams(url.hash.slice(1)).get('mode') === 'verify';
-  const message = await waitForMail(box, /^Verify your Close Book email$/, text => findLink(text, path, isVerification));
+  const message = await waitForMail(box, /^Verify your Month-End Close email$/, text => findLink(text, path, isVerification));
   const code = new URLSearchParams(findLink(message.text, path, isVerification).hash.slice(1)).get('code');
   assert.ok(code, 'Close Book sent an email verification code');
   await identity(config, 'update', { oobCode: code });

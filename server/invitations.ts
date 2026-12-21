@@ -52,7 +52,7 @@ export async function invite(member: Member, value: unknown) {
   let delivery = "accepted";
   try {
     await sendMail({
-      to: input.email, subject: "Join " + member.workspace + " in Close Book",
+      to: input.email, subject: "Join " + member.workspace + " in Month-End Close",
       heading: "You’re invited to " + member.workspace,
       text: `${member.name} invited you to help with month-end close as a ${input.role}. Use this email address to join the workspace.`,
       action: "Join workspace", url: link.href, footer: "This invitation expires in seven days and can be used once.",

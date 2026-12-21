@@ -113,7 +113,7 @@ export async function tick(request: Request) {
       let result: keyof typeof state = "accepted";
       try {
         await sendMail({
-          to: item.email, subject: "Close Book reminder: " + item.title,
+          to: item.email, subject: "Month-End Close reminder: " + item.title,
           heading: item.stage === "review" ? "Review due tomorrow" : "Preparation due tomorrow",
           text: `${item.title} is due ${dateLabel(item.due)} in ${monthLabel(item.month)} · ${item.workspace}.`,
           action: "Open your task", url: href.href, footer: "You received this reminder because you’re assigned to this close task.",

@@ -1,6 +1,6 @@
 {
   "slug": "close-book",
-  "name": "Close Book",
+  "name": "Month-End Close",
   "lifecycle": "in_development",
   "initialRepositoryVisibility": "private",
   "deliveryAccepted": true,

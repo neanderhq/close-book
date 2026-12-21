@@ -46,9 +46,9 @@ export async function accountMail(purpose: "verify" | "reset", recipient: string
   const link = new URL("/account-action", origin());
   link.hash = new URLSearchParams({ mode: purpose, code }).toString();
   await sendMail({
-    to: recipient, subject: verify ? "Verify your Close Book email" : "Reset your Close Book password",
+    to: recipient, subject: verify ? "Verify your Month-End Close email" : "Reset your Month-End Close password",
     heading: verify ? "Verify your email" : "Reset your password",
-    text: verify ? "Confirm your email address to create or join a close workspace." : "Use this link to choose a new password for your Close Book account.",
+    text: verify ? "Confirm your email address to create or join a close workspace." : "Use this link to choose a new password for your Month-End Close account.",
     action: verify ? "Verify email address" : "Choose a new password", url: link.href,
     footer: "This link can be used once. If you did not request it, you can ignore this message.",
   });

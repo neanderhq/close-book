@@ -4,7 +4,7 @@ import "@fontsource/inter/500.css";
 import "@fontsource/inter/600.css";
 import type { ReactNode } from "react";
 
-export const metadata = { title: "Close Book", description: "Track your team's month-end close.", robots: { index: false, follow: false } };
+export const metadata = { title: "Month-End Close", description: "Track your team's month-end close.", robots: { index: false, follow: false } };
 
 export default function Layout({ children }: { children: ReactNode }) {
   return <html lang="en"><body>{children}</body></html>;

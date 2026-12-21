@@ -11,13 +11,13 @@ const escape = (value: string) => value.replace(/[&<>"']/g, letter => entities[l
 export function renderMail(message: Message) {
   const { subject, heading, text, action, url, footer } = message;
   return {
-    text: ["Close Book", heading, text, action + ": " + url, footer].join("\n\n"),
+    text: ["Month-End Close", heading, text, action + ": " + url, footer].join("\n\n"),
     html: `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${escape(subject)}</title><style>a:focus-visible{outline:3px solid #3c2973;outline-offset:4px}</style></head>
 <body style="margin:0;background:#f5f4f8;color:#242132;font:16px/1.55 system-ui,Arial,sans-serif">
 <div style="display:none;max-height:0;overflow:hidden" aria-hidden="true">${escape(text)}</div>
 <main style="box-sizing:border-box;max-width:600px;margin:auto;padding:20px 14px;overflow-wrap:anywhere">
 <div style="box-sizing:border-box;background:#fff;border:1px solid #dedbe5;border-radius:12px;padding:24px">
-<p style="margin:0 0 20px;font-weight:700">Close Book</p>
+<p style="margin:0 0 20px;font-weight:700">Month-End Close</p>
 <h1 style="margin:0 0 12px;font-size:25px;line-height:1.25">${escape(heading)}</h1>
 <p style="margin:0 0 22px">${escape(text)}</p>
 <p style="margin:0 0 22px"><a style="box-sizing:border-box;display:inline-block;padding:11px 18px;min-height:44px;background:#40316e;border-radius:7px;color:white;font-weight:700;text-decoration:none" href="${escape(url)}">${escape(action)}</a></p>
