@@ -13,13 +13,13 @@ import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
-import { dateLabel, monthLabel, type Period, type PeriodDetail, type Person, type TaskDetail } from "@/lib/close";
+import { dateLabel, monthLabel, type AssignmentPerson, type Period, type PeriodDetail, type Person, type TaskDetail } from "@/lib/close";
 import type { Member } from "@/server/auth";
 import { ActionDialog, InviteForm, Pick, StartPeriodForm, TaskForm } from "./close-forms";
 import { Activity, EvidenceLink, SettingsSection, Stats, TaskRows, TaskStatus } from "./close-views";
 import { api, publicError } from "./identity";
 
-type Dashboard = { periods: Period[]; people: Person[]; reminders: boolean };
+type Dashboard = { periods: Period[]; people: AssignmentPerson[]; reminders: boolean };
 type Team = {
   people: Person[];
   invitations: { id: string; email: string; role: string; delivery: string; expires_at: string }[];

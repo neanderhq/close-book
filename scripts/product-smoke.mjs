@@ -113,15 +113,18 @@ async function activate(page, label) {
   } else await control.click();
 }
 
-async function pick(page, label, value) {
+async function pick(page, label, value, otherOptions = []) {
   const selector = page.getByRole("combobox", { name: label, exact: true });
   const option = page.getByRole("option", { name: value, exact: true });
+  if (keyboard) await selector.press("ArrowDown");
+  else await selector.click();
+  for (const name of otherOptions) {
+    await expect(page.getByRole("option", { name, exact: true })).toBeVisible();
+  }
   if (keyboard) {
-    await selector.press("ArrowDown");
     await option.focus();
     await option.press("Enter");
   } else {
-    await selector.click();
     await option.click();
   }
 }
@@ -472,13 +475,15 @@ try {
 
   const preparer = await invite("Preparer", recipient.preparer, "Eli Santos", 375);
   const reviewer = await invite("Reviewer", recipient.reviewer, "Nora Reed");
-  const other = await invite("Preparer", recipient.other, "Iris Cole");
+  const other = await invite("Preparer", recipient.other, "Eli Santos");
   const outside = providers.createUser({ email: recipient.outsider, password });
   const outsiderToken = await providers.tokenFor(outside.email, password);
   const controllerToken = await providers.tokenFor(recipient.controller, password);
   const preparerToken = await providers.tokenFor(recipient.preparer, password);
   const reviewerToken = await providers.tokenFor(recipient.reviewer, password);
   const otherToken = await providers.tokenFor(recipient.other, password);
+  const otherDashboard = await (await checkAPI("dashboard", otherToken, 200)).json();
+  assert.deepEqual(otherDashboard.people, [], "Only controllers receive assignment choices");
   await fetch(origin + "/api/session", { method: "POST", headers: { authorization: "Bearer " + outsiderToken,
     "content-type": "application/json" }, body: JSON.stringify({ action: "create", name: "Other controller", workspace: "Juniper Ledger" }) })
     .then(result => assert.equal(result.status, 201));
@@ -526,11 +531,14 @@ try {
   await calendar.locator("select.rdp-months_dropdown").selectOption(String(Number(tomorrow.slice(5, 7)) - 1));
   await calendar.locator(`[data-day="${tomorrow}"] button`).click();
   await expect(controller.locator('input[name="due"]')).toHaveValue(tomorrow);
-  await pick(controller, "Preparer", "Eli Santos");
-  await pick(controller, "Reviewer", "Nora Reed");
+  await pick(controller, "Preparer", `Eli Santos (${recipient.preparer})`, [`Eli Santos (${recipient.other})`]);
+  await pick(controller, "Reviewer", `Nora Reed (${recipient.reviewer})`);
   await activate(controller, "Save assignment");
   await controller.getByRole("dialog").waitFor({ state: "hidden" });
   await controller.getByText("Eli Santos", { exact: true }).waitFor();
+  const { rows: [intendedPreparer] } = await pool.query("select uid from members where email=$1", [recipient.preparer]);
+  const assigned = await (await checkAPI("tasks/" + task, controllerToken, 200)).json();
+  assert.equal(assigned.owner_id, intendedPreparer.uid, "Assignment saved the selected preparer's UID");
   const beforeReminders = providers.messages.length;
   let tick = await providers.tick();
   assert.equal(tick.status, 200);

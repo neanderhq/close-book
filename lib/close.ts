@@ -16,6 +16,7 @@ export const recurring = [
 ] as const;
 
 export type Person = { uid: string; name: string; role: "controller" | "preparer" | "reviewer" };
+export type AssignmentPerson = Person & { email: string };
 export type Period = {
   id: string; month: string; closed_at: string | null; total: number; signed: number; blocked: number; review: number;
 };
