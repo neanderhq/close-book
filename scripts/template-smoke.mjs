@@ -78,7 +78,7 @@ try {
   await ready();
 
   const html = await fetch(origin, { signal: AbortSignal.timeout(8000) });
-  assert.ok(html.ok && /Close Book/.test(await html.text()), "A built app serves the normal entry");
+  assert.ok(html.ok && /Month-End Close/.test(await html.text()), "A built app serves the normal entry");
   await call("/api/close/dashboard", null, null, 401);
   const maya = sample.people.find(person => person.role === "controller");
   const token = await providers.tokenFor(maya.email);

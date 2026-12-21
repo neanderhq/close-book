@@ -155,7 +155,7 @@ for (const outcome of ["succeeds", "fails"]) {
     refresh.resolve(firstSession);
     await setImmediate();
     const waiting = entry.render();
-    assert.equal(waiting.props.title, "Opening Close Book");
+    assert.equal(waiting.props.title, "Opening Month-End Close");
     assert.equal(workspaceIn(waiting), undefined);
 
     if (outcome === "fails") {
