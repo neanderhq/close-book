@@ -12,20 +12,26 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
-import { areas, monthLabel, recurring, type Period, type Person, type Task } from "@/lib/close";
+import { areas, monthLabel, recurring, type AssignmentPerson, type Period, type Task } from "@/lib/close";
 import { publicError } from "./identity";
 
 type Choice = { value: string; label: string };
-export function Pick({ id, label, items, value, onChange }: {
-  id: string; label: string; items: Choice[]; value: string; onChange: (value: string) => void;
+export function Pick({ id, label, items, value, onChange, wrapLabels }: {
+  id: string; label: string; items: Choice[]; value: string; onChange: (value: string) => void; wrapLabels?: boolean;
 }) {
   return <div className="grid min-w-0 gap-2">
     <Label id={id + "-label"} htmlFor={id}>{label}</Label>
     <Select value={value} onValueChange={onChange}>
-      <SelectTrigger id={id} aria-labelledby={id + "-label"} className="w-full">
+      <SelectTrigger id={id} aria-labelledby={id + "-label"} className={wrapLabels
+        ? "w-full min-w-0 min-h-9 whitespace-normal text-left wrap-anywhere data-[size=default]:h-auto *:data-[slot=select-value]:block *:data-[slot=select-value]:line-clamp-none"
+        : "w-full"}>
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>{items.map(item => <SelectItem key={item.value} value={item.value}>{item.label}</SelectItem>)}</SelectContent>
+      <SelectContent position={wrapLabels ? "popper" : "item-aligned"}
+        className={wrapLabels ? "w-(--radix-select-trigger-width) max-w-(--radix-select-content-available-width)" : undefined}>
+        {items.map(item => <SelectItem key={item.value} value={item.value}
+          className={wrapLabels ? "whitespace-normal wrap-anywhere" : undefined}>{item.label}</SelectItem>)}
+      </SelectContent>
     </Select>
   </div>;
 }
@@ -139,15 +145,17 @@ function DueDatePicker({ initial }: { initial: string }) {
 }
 
 export function TaskForm({ task, people, periodMonth, save, ...dialog }: FormProps & {
-  task?: Task; people: Person[]; periodMonth: string;
+  task?: Task; people: AssignmentPerson[]; periodMonth: string;
   save: (value: { due: string; owner: string | null; reviewer: string | null; title: string; description: string; area: string }) => Promise<void>;
 }) {
   const [owner, setOwner] = useState(task?.owner_id ?? "unassigned");
   const [reviewer, setReviewer] = useState(task?.reviewer_id ?? "unassigned");
   const [area, setArea] = useState<string>(task?.area ?? areas[0]);
-  const personOptions = (role: Person["role"]) => [
+  const personOptions = (role: AssignmentPerson["role"]) => [
     { value: "unassigned", label: "Unassigned" },
-    ...people.filter(person => person.role === role).map(person => ({ value: person.uid, label: person.name })),
+    ...people.filter(person => person.role === role).map(person => ({
+      value: person.uid, label: `${person.name} (${person.email})`,
+    })),
   ];
   return <ActionDialog {...dialog} title={task ? "Assign task" : "Add task"} action={task ? "Save assignment" : "Add task"}
     description={task ? "Set who will prepare and review this task, and when it’s due." : "Add an item to this period’s checklist."}
@@ -160,8 +168,8 @@ export function TaskForm({ task, people, periodMonth, save, ...dialog }: FormPro
       <Pick label="Close area" id="task-area" items={areas.map(label => ({ value: label, label }))} value={area} onChange={setArea} />
     </>}
     <DueDatePicker initial={task?.due_on ?? periodMonth} />
-    <Pick label="Preparer" id="task-preparer" items={personOptions("preparer")} value={owner} onChange={setOwner} />
-    <Pick label="Reviewer" id="task-reviewer" items={personOptions("reviewer")} value={reviewer} onChange={setReviewer} />
+    <Pick label="Preparer" id="task-preparer" items={personOptions("preparer")} value={owner} onChange={setOwner} wrapLabels />
+    <Pick label="Reviewer" id="task-reviewer" items={personOptions("reviewer")} value={reviewer} onChange={setReviewer} wrapLabels />
   </ActionDialog>;
 }
 

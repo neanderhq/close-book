@@ -1,6 +1,6 @@
 import type { PoolClient } from "pg";
 import { z } from "zod";
-import { areas, recurring, type Event, type Evidence, type Period, type Person, type Task, type TaskDetail } from "@/lib/close";
+import { areas, recurring, type AssignmentPerson, type Event, type Evidence, type Period, type Person, type Task, type TaskDetail } from "@/lib/close";
 import { controller, type Member } from "./auth";
 import { db, one, transaction } from "./db";
 import { Problem } from "./http";
@@ -40,8 +40,8 @@ export async function dashboard(member: Member) {
   const periods = await db().query<Period>(`select ${periodFields} from periods p
     left join tasks t on t.period_id=p.id and ($2='controller' or t.owner_id=$3 or t.reviewer_id=$3)
     where p.workspace_id=$1 group by p.id order by p.month desc`, [member.workspace_id, member.role, member.uid]);
-  const people = member.role === "controller" ? await db().query<Person>(
-    "select uid,name,role from members where workspace_id=$1 order by name", [member.workspace_id]) : { rows: [] };
+  const people = member.role === "controller" ? await db().query<AssignmentPerson>(
+    "select uid,name,role,email from members where workspace_id=$1 order by name,email", [member.workspace_id]) : { rows: [] };
   const settings = await one<{ reminders: boolean }>(db(), "select reminders from workspaces where id=$1", [member.workspace_id]);
   return { periods: periods.rows, people: people.rows, reminders: settings.reminders };
 }
