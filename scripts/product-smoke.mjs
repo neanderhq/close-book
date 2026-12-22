@@ -545,7 +545,7 @@ try {
   assert.deepEqual(await tick.json(), { accepted: 1, uncertain: 0 });
   tick = await providers.tick();
   assert.deepEqual(await tick.json(), { accepted: 0, uncertain: 0 });
-  const link = await mail(recipient.preparer, /^Month-End Close reminder:/, beforeReminders);
+  const link = await mail(recipient.preparer, /^Neander Month-End Close reminder:/, beforeReminders);
   assert.equal(new URL(link.url).searchParams.get("task"), task);
 
   await preparer.goto(link.url);
@@ -602,7 +602,7 @@ try {
   await preparer.getByText("In review", { exact: true }).waitFor();
   tick = await providers.tick();
   assert.deepEqual(await tick.json(), { accepted: 1, uncertain: 0 });
-  const reviewLink = await mail(recipient.reviewer, /^Month-End Close reminder:/, beforeReminders);
+  const reviewLink = await mail(recipient.reviewer, /^Neander Month-End Close reminder:/, beforeReminders);
   await reviewer.goto(reviewLink.url);
   await heading(reviewer, title).waitFor();
   await verifyEvidenceAccountSwitch(browser, reviewLink.url, evidencePath, title);

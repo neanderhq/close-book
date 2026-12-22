@@ -1,7 +1,7 @@
 contract_version: 1
 minimum_neander_release: "2026.12.1797358504"
 id: close-book
-title: Month-End Close
+title: Neander Month-End Close
 description: |
   Run month-end close in a shared workspace. Start a period from the recurring checklist or a prior close, assign a preparer and reviewer, and see what still blocks sign-off.
 

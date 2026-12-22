@@ -32,7 +32,7 @@ export default function AccountAction() {
       if (!auth) throw new Error("Managed sign-in is unavailable.");
       if (mode === "verify") {
         await applyActionCode(auth, code);
-        setComplete("Email verified. Return to your original Month-End Close tab to continue.");
+        setComplete("Email verified. Return to your original Neander Month-End Close tab to continue.");
       } else {
         await verifyPasswordResetCode(auth, code);
         setReset({ auth, code });
@@ -54,15 +54,15 @@ export default function AccountAction() {
     finally { setPending(false); }
   }
 
-  return <AccountCard title={reset ? "Choose a new password" : "Month-End Close account link"}
-    description={complete || (reset ? "Use a password with at least eight characters." : error ? "Request a new link from Month-End Close if needed." : "Checking your link…")}>
+  return <AccountCard title={reset ? "Choose a new password" : "Neander Month-End Close account link"}
+    description={complete || (reset ? "Use a password with at least eight characters." : error ? "Request a new link from Neander Month-End Close if needed." : "Checking your link…")}>
     <div className="grid gap-5">
       {error && <ErrorNotice message={error} />}
       {reset && <form onSubmit={submit} className="grid gap-5">
         <div className={accountField}><Label htmlFor="password">New password</Label><Input id="password" className={accountInput} name="password" type="password" autoComplete="new-password" minLength={8} required /></div>
         <Button className={primaryAction} disabled={pending}>{pending ? "Saving…" : "Update password"}</Button>
       </form>}
-      {(complete || error) && <Button asChild variant="secondary" className={secondaryAction}><Link href="/">Open Month-End Close</Link></Button>}
+      {(complete || error) && <Button asChild variant="secondary" className={secondaryAction}><Link href="/">Open Neander Month-End Close</Link></Button>}
     </div>
   </AccountCard>;
 }

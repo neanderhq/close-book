@@ -264,7 +264,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
       <header className="linear-page-top sticky top-0 z-10 bg-background">
         <nav aria-label="Breadcrumb" className="flex min-w-0 flex-1 items-center gap-2 text-sm">
           {route.task && <button className="hidden shrink-0 rounded-md p-2 hover:bg-muted md:block" aria-label="Back to close period" onClick={backToPeriod}><ArrowLeft size={16}/></button>}
-          <button className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => navigate(emptyRoute)}>Month-End Close</button>
+          <button className="shrink-0 text-muted-foreground hover:text-foreground" onClick={() => navigate(emptyRoute)}>Neander Month-End Close</button>
           <span aria-hidden="true">/</span>
           {teamOpen ? <span aria-current="page">Team</span> : <>
             {(currentTask || currentPeriod) && <button className="shrink-0 max-md:hidden" onClick={() => navigate(emptyRoute)}>Close periods</button>}
@@ -473,7 +473,7 @@ export function Workspace({ member, user, leave, ownsAccount }: {
           <div className="grid gap-2"><Label htmlFor="review-note">Review note</Label><Textarea id="review-note" name="note" required maxLength={1000} /></div>
         </ActionDialog>}
         {dialog?.kind === "approve" && dialogProps && <ActionDialog {...dialogProps} title="Sign off this task?"
-          description="Month-End Close records your name and the time with the task’s evidence." action="Confirm sign-off"
+          description="Neander Month-End Close records your name and the time with the task’s evidence." action="Confirm sign-off"
           submit={() => change({ action: "approve", submissionId: dialog.submissionId })} />}
         {dialog?.kind === "invite" && dialogProps && <InviteForm {...dialogProps} save={async data => {
           const result = await api<{ delivery: string }>(prefix + "invitations", user, data);

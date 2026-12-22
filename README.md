@@ -1,4 +1,4 @@
-# Month-End Close
+# Neander Month-End Close
 
 Run month-end close from a recurring checklist or a prior close. Assign preparers and reviewers, collect private supporting files, resolve blockers, and sign off before closing the period.
 
