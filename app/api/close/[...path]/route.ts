@@ -6,7 +6,7 @@ import { acceptInvite, invite, revokeInvite, team } from "@/server/invitations";
 import { setReminders, tick } from "@/server/reminders";
 
 type Route = { params: Promise<{ path: string[] }> };
-const missing = () => { throw new Problem(404, "This Close Book action is unavailable."); };
+const missing = () => { throw new Problem(404, "This Neander Month-End Close action is unavailable."); };
 
 export async function GET(request: Request, context: Route) {
   return handle(async () => {

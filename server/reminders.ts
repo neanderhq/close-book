@@ -16,7 +16,7 @@ let scheduler: SchedulerClient | undefined;
 async function reconcileSchedule() {
   const { CLOSE_BOOK_TICK_ARN: arn, AWS_SCHEDULER_GROUP: group, AWS_SCHEDULER_EXECUTION_ROLE_ARN: role } = process.env;
   if (!arn || !group || !role || (!origin().startsWith("https:") && !process.env.CLOSE_BOOK_LOCAL_AUTH_URL)) {
-    throw new Problem(503, "Managed reminders need an HTTPS Close Book origin and a scheduler binding.");
+    throw new Problem(503, "Managed reminders need an HTTPS Neander Month-End Close origin and a scheduler binding.");
   }
   const client = scheduler ??= new SchedulerClient({ maxAttempts: 2 });
   const target = { Arn: arn, RoleArn: role, Input: JSON.stringify({ token: schedulerToken() }),
