@@ -13,7 +13,7 @@ export async function handle(run: () => Promise<Response>) {
   } catch (error) {
     if (error instanceof Problem) return json({ error: error.message }, error.status);
     if (error instanceof ZodError) return json({ error: error.issues[0]?.message || "Check the submitted values." }, 400);
-    return json({ error: "Close Book could not complete this request. Try again shortly." }, 503);
+    return json({ error: "Neander Month-End Close could not complete this request. Try again shortly." }, 503);
   }
 }
 

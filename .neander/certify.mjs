@@ -96,7 +96,7 @@ async function enroll(box) {
   await post('/api/session', { action: 'verify' }, account.idToken);
   const path = '/account-action';
   const isVerification = url => new URLSearchParams(url.hash.slice(1)).get('mode') === 'verify';
-  const message = await waitForMail(box, /^Verify your Close Book email$/, text => findLink(text, path, isVerification));
+  const message = await waitForMail(box, /^Verify your Neander Month-End Close email$/, text => findLink(text, path, isVerification));
   const code = new URLSearchParams(findLink(message.text, path, isVerification).hash.slice(1)).get('code');
   assert.ok(code, 'Close Book sent an email verification code');
   await identity(config, 'update', { oobCode: code });
@@ -114,7 +114,7 @@ const receipt = await (async () => {
 
   await post('/api/close/invitations', { email: preparerBox.address, role: 'preparer' }, controller.token, 201);
   const isInvite = url => new URLSearchParams(url.hash.slice(1)).has('invite');
-  const invitation = await waitForMail(preparerBox, /in Close Book$/, text => findLink(text, '/', isInvite));
+  const invitation = await waitForMail(preparerBox, /in Neander Month-End Close$/, text => findLink(text, '/', isInvite));
   const invite = new URLSearchParams(findLink(invitation.text, '/', isInvite).hash.slice(1)).get('invite');
   const preparer = await enroll(preparerBox);
   const { member } = await (await post('/api/close/invitations/accept',
@@ -143,7 +143,7 @@ const receipt = await (async () => {
 
   await post('/api/close/settings/reminders', { enabled: true }, controller.token);
   try {
-    const reminder = await waitForMail(preparerBox, /^Close Book reminder:/, text =>
+    const reminder = await waitForMail(preparerBox, /^Neander Month-End Close reminder:/, text =>
       findLink(text, '/', url => url.searchParams.get('period') === period && url.searchParams.get('task') === task), 480_000);
     const saved = await (await app(taskPath, { headers: bearer(controller.token) })).json();
     assert.ok(saved.events.some(event => event.action === 'Due reminder sent'), 'The unattended reminder recorded delivery');

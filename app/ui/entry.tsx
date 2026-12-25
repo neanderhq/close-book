@@ -30,7 +30,7 @@ export function AccountCard({ title, description, children }: { title: string; d
         <span className="flex size-11 shrink-0 items-center justify-center rounded-full bg-blue-100 text-blue-900 dark:bg-muted dark:text-foreground">
           <BookOpenCheck className="size-5" aria-hidden="true" />
         </span>
-        <span className="text-[28px] leading-none font-semibold tracking-[-0.035em]">Close Book</span>
+        <span className="text-[28px] leading-none font-semibold tracking-[-0.035em]">Neander Month-End Close</span>
       </div>
       <Card className="gap-0 rounded-2xl p-8 shadow-[0_1px_2px_rgb(0_0_0/0.04)]">
         <CardHeader className="gap-2.5 px-0">
@@ -148,8 +148,8 @@ export function Entry() {
     setNotice("");
   }
 
-  if (loading) return <main title="Opening Close Book" role="status" className="grid min-h-svh place-items-center"><BookOpenCheck className="size-9 text-blue-700 motion-safe:animate-spin"/><span className="sr-only">Opening Close Book</span></main>;
-  if (!auth) return <AccountCard title="Close Book" description="Manage your month-end checklist, evidence and sign-offs.">
+  if (loading) return <main title="Opening Neander Month-End Close" role="status" className="grid min-h-svh place-items-center"><BookOpenCheck className="size-9 text-blue-700 motion-safe:animate-spin"/><span className="sr-only">Opening Neander Month-End Close</span></main>;
+  if (!auth) return <AccountCard title="Neander Month-End Close" description="Manage your month-end checklist, evidence and sign-offs.">
     <ErrorNotice message={error || "Managed sign-in is unavailable for this environment."} />
   </AccountCard>;
 
@@ -167,7 +167,7 @@ export function Entry() {
       ownsAccount={() => identity.current === owner && auth.currentUser?.uid === user.uid} />;
   }
 
-  if (user && !session) return <AccountCard title="Workspace unavailable" description="Reload Close Book or sign out and try again.">
+  if (user && !session) return <AccountCard title="Workspace unavailable" description="Reload Neander Month-End Close or sign out and try again.">
     <div className="grid gap-5">{messages}<Button variant="secondary" className={secondaryAction} onClick={() => void leave()}>Sign out</Button></div>
   </AccountCard>;
 
