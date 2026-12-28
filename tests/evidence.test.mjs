@@ -36,7 +36,7 @@ test('evidence upload checks the assignment before reading and again under the p
   const connect = t.mock.method(pg.Pool.prototype, 'connect', async () => ({
     async query(query, args) {
       if (query === 'begin' || query === 'rollback') return;
-      if (query.includes('from periods') && query.endsWith('for update')) {
+      if (query.includes('from periods') && query.endsWith('for update nowait')) {
         assert.ok(pendingTaskChange);
         // The concurrent task change becomes visible when the upload acquires the period lock.
         Object.assign(task, pendingTaskChange);

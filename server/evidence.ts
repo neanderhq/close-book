@@ -14,6 +14,7 @@ const maxWorkspaceBytes = 1024 * 1024 * 1024;
 const maxWorkspaceObjects = 1000;
 const storageTimeout = 7000;
 const objectKey = (workspace: string, task: string, evidence: string) => `evidence/${workspace}/${task}/${evidence}`;
+const uploadBusy = () => new Problem(503, "Evidence uploads are busy. Try again shortly.");
 
 function file(member: Member, taskId: string, id: string) {
   const name = process.env.NEANDER_STORAGE_BUCKET;
@@ -69,11 +70,14 @@ export async function uploadEvidence(member: Member, taskId: string, request: Re
   if (!bytes.length) throw new Problem(400, "The file is empty.");
   await reconcileUpload(member).catch(() => undefined);
   const object = file(member, taskId, id);
+  let sessionCreated = false;
   try {
     const uri = await transaction(async client => {
-      const task = await lockTask(client, member, taskId);
+      const task = await lockTask(client, member, taskId, "nowait");
       checkPreparer(member, task);
-      await client.query("select pg_advisory_xact_lock(hashtextextended($1, 71702))", [member.workspace_id]);
+      const { acquired } = await one<{ acquired: boolean }>(client,
+        "select pg_try_advisory_xact_lock(hashtextextended($1, 71702)) as acquired", [member.workspace_id]);
+      if (!acquired) throw uploadBusy();
       const usage = await one<{ task_count: number; full: boolean }>(client, `select
         (count(*) filter (where e.task_id=$2))::int as task_count,
         count(*) >= $3 or coalesce(sum(e.size),0)+$4::bigint > $5 as full
@@ -86,13 +90,14 @@ export async function uploadEvidence(member: Member, taskId: string, request: Re
         metadata: { contentType: "application/octet-stream", cacheControl: "private, no-store" },
         preconditionOpts: { ifGenerationMatch: 0 },
       });
+      sessionCreated = true;
       // Persist the session before sending bytes so an interrupted write can be canceled.
       await client.query("insert into evidence(id,task_id,name,size,uploaded_by,upload_session) values ($1,$2,'',$3,$4,$5)",
         [id, taskId, bytes.length, member.uid, uploadSession]);
       return uploadSession;
     });
     await transaction(async client => {
-      const task = await lockTask(client, member, taskId);
+      const task = await lockTask(client, member, taskId, "nowait");
       checkPreparer(member, task);
       const finalized = await client.query("update evidence set name=$2,upload_session=null where id=$1 and name=''", [id, name]);
       if (!finalized.rowCount) throw new Problem(409, "This upload expired. Choose the file again.");
@@ -100,7 +105,9 @@ export async function uploadEvidence(member: Member, taskId: string, request: Re
       await event(client, task.period_id, taskId, member, "Evidence uploaded", name);
     });
   } catch (error) {
-    await reconcileUpload(member, id).catch(() => undefined);
+    if (sessionCreated) await reconcileUpload(member, id).catch(() => undefined);
+    // PostgreSQL reports FOR UPDATE NOWAIT contention as lock_not_available.
+    if (error instanceof Error && "code" in error && error.code === "55P03") throw uploadBusy();
     throw error;
   }
   return getTask(member, taskId);
