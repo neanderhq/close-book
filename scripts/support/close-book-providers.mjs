@@ -221,7 +221,17 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
           const session = randomUUID();
           uploads.set(session, name);
           uploadStarts.push(name);
-          return send(response, 200, {}, { location: `http://${request.headers.host}${path.pathname}?upload_id=${session}` });
+          const pause = pausedUpload?.stage === "session" ? pausedUpload : undefined;
+          if (pause) pausedUpload = undefined;
+          try {
+            if (pause) {
+              pause.started.resolve({ name });
+              await pause.resume.promise;
+            }
+            return send(response, 200, {}, { location: `http://${request.headers.host}${path.pathname}?upload_id=${session}` });
+          } finally {
+            pause?.finished.resolve();
+          }
         }
         const data = unpackUpload(request, await bytes(request));
         objects.set(name, data);
@@ -238,7 +248,7 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
         assert.equal(request.method, "PUT");
         const data = await bytes(request);
         if (!data.length) return send(response, 308, {});
-        const pause = pausedUpload;
+        const pause = pausedUpload?.stage === "write" ? pausedUpload : undefined;
         if (pause) pausedUpload = undefined;
         try {
           if (pause) {
@@ -300,12 +310,12 @@ export async function createCloseBookProviders({ origin, containerUrl = value =>
     get workloadIdentityRequests() { return workloadIdentityRequests; },
     get schedule() { return schedule; },
     failNextSend: result => { nextSend = result; },
-    pauseNextUpload() {
+    pauseNextUpload(stage = "write") {
       assert.equal(pausedUpload, undefined);
       const started = Promise.withResolvers();
       const resume = Promise.withResolvers();
       const finished = Promise.withResolvers();
-      pausedUpload = { started, resume, finished };
+      pausedUpload = { stage, started, resume, finished };
       return { started: started.promise, resume: resume.resolve, finished: finished.promise };
     },
     async tokenFor(email, password = seededPassword) {

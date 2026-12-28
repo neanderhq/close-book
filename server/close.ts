@@ -72,21 +72,22 @@ export async function getTask(member: Member, id: string): Promise<TaskDetail> {
   return { ...task, events: events.rows, files: files.rows };
 }
 
-export async function lockPeriod(client: PoolClient, member: Member, id: string) {
+export async function lockPeriod(client: PoolClient, member: Member, id: string, lock: "wait" | "nowait" = "wait") {
   const row = await one<{ closed_at: string | null; month: string }>(client,
-    "select closed_at,month::text from periods where id=$1 and workspace_id=$2 for update", [id, member.workspace_id]);
+    "select closed_at,month::text from periods where id=$1 and workspace_id=$2 for update" +
+      (lock === "nowait" ? " nowait" : ""), [id, member.workspace_id]);
   if (!row) throw new Problem(404, "This close period is unavailable.");
   if (row.closed_at) throw new Problem(409, locked);
   return row;
 }
 
 type EditTask = Pick<Task, "id" | "period_id" | "status" | "owner_id" | "reviewer_id" | "blocker" | "submission_id">;
-export async function lockTask(client: PoolClient, member: Member, id: string) {
+export async function lockTask(client: PoolClient, member: Member, id: string, lock: "wait" | "nowait" = "wait") {
   const args = [member.workspace_id, id, member.role, member.uid];
   const access = await one<{ period_id: string }>(client, `select t.period_id from tasks t
     where t.workspace_id=$1 and t.id=$2 and ${allowed}`, args);
   if (!access) throw new Problem(404, noTask);
-  await lockPeriod(client, member, access.period_id);
+  await lockPeriod(client, member, access.period_id, lock);
   const task = await one<EditTask>(client, `select t.*,${submissionId} from tasks t where t.workspace_id=$1 and t.id=$2 and ${allowed}`, args);
   if (!task) throw new Problem(404, noTask);
   return task;

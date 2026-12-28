@@ -11,9 +11,13 @@ export class Problem extends Error {
 }
 export const readBytes = async request => Buffer.from(await request.arrayBuffer());
 export const origin = () => "http://127.0.0.1:3000";
-export const lockTask = async (_client, member, id) => {
+export const lockTask = async (_client, member, id, lock) => {
+  assert.equal(lock, "nowait");
   const task = fixture.tasks[id];
   assert.equal(member.workspace_id, task.workspace_id);
+  if (fixture.blockFinalization && [...fixture.rows.values()].some(row => row.taskId === id && row.session)) {
+    throw Object.assign(new Error("Period is locked"), { code: "55P03" });
+  }
   return task;
 };
 export function checkPreparer(member, task) {
@@ -32,13 +36,12 @@ export async function transaction(work) {
   try {
     const result = await work({
       async query(sql, args) {
-        if (sql.includes("pg_advisory_xact_lock")) {
+        if (sql.includes("pg_try_advisory_xact_lock")) {
           const [workspace] = args;
-          const previous = fixture.locks.get(workspace);
-          const next = Promise.withResolvers();
-          unlock = next.resolve;
-          fixture.locks.set(workspace, next.promise);
-          await previous;
+          if (fixture.locks.has(workspace)) return { rows: [{ acquired: false }] };
+          fixture.locks.add(workspace);
+          unlock = () => fixture.locks.delete(workspace);
+          return { rows: [{ acquired: true }] };
         } else if (sql.startsWith("insert into evidence")) {
           const [id, taskId, size, , session] = args;
           commit = () => fixture.rows.set(id, { taskId, size, session });
@@ -64,7 +67,8 @@ export async function transaction(work) {
   }
 }
 
-export async function one(_client, sql, args) {
+export async function one(client, sql, args) {
+  if (sql.includes("pg_try_advisory_xact_lock")) return (await client.query(sql, args)).rows[0];
   const [workspace, taskId, maxObjects, size, maxBytes] = args;
   if (sql.includes("e.upload_session")) {
     assert.match(sql, /e\.name=''[\s\S]*for update of e skip locked/);
@@ -131,7 +135,7 @@ test("parallel evidence admissions share both limits across periods only within 
       const task = (workspace_id, period_id) => ({ workspace_id, period_id, owner_id: workspace_id });
       fixture = {
         tasks: { first: task("one", "January"), second: task("one", "February"), other: task("two", "January") },
-        rows: new Map(), locks: new Map(), writes: [], deleted: [],
+        rows: new Map(), locks: new Set(), writes: [], deleted: [],
       };
       for (const [index, size] of sizes.entries()) {
         const taskId = `existing-${Math.floor(index / 10)}`;
@@ -143,15 +147,19 @@ test("parallel evidence admissions share both limits across periods only within 
       const [first, second, other] = await Promise.allSettled([upload("one", "first"), upload("one", "second"), upload("two", "other")]);
       assert.equal(other.status, "fulfilled");
       assert.equal([first, second].filter(result => result.status === "fulfilled").length, 1);
-      const rejected = [first, second].find(result => result.status === "rejected");
-      assert.equal(rejected.reason.status, 409);
+      const rejected = first.status === "rejected" ? first : second;
+      assert.match(rejected.reason.message, /uploads are busy/i);
+      assert.equal(rejected.reason.status, 503);
+      await assert.rejects(upload("one", first === rejected ? "first" : "second"), {
+        status: 409, message: "This workspace has reached its evidence storage limit.",
+      });
       assert.deepEqual(fixture.writes.sort(), ["one", "two"]);
     });
   }
   await t.test("failed writes release quota only after cancellation and committed attachments survive", async t => {
     fixture = {
       tasks: { first: { workspace_id: "one", period_id: "January", owner_id: "one" } },
-      rows: new Map(), locks: new Map(), writes: [], deleted: [], failSave: true,
+      rows: new Map(), locks: new Set(), writes: [], deleted: [], failSave: true,
     };
     let storageStatus = 503;
     const cancel = t.mock.method(globalThis, "fetch", async (url, options) => {
@@ -174,5 +182,24 @@ test("parallel evidence admissions share both limits across periods only within 
     assert.equal(fixture.rows.size, 1);
     assert.equal([...fixture.rows.values()][0].session, null);
     assert.equal(cancel.mock.callCount(), 2);
+  });
+  await t.test("a busy finalization cancels the reservation before releasing quota", async t => {
+    fixture = {
+      tasks: { first: { workspace_id: "one", period_id: "January", owner_id: "one" } },
+      rows: new Map(), locks: new Set(), writes: [], deleted: [], blockFinalization: true,
+    };
+    const cancel = t.mock.method(globalThis, "fetch", async (_url, options) => {
+      assert.equal(options.method, "DELETE");
+      assert.equal(fixture.rows.size, 1, "Quota stays reserved until cancellation");
+      return new Response(null, { status: 499 });
+    });
+    await assert.rejects(uploadEvidence({ workspace_id: "one", uid: "one", role: "preparer" }, "first",
+      new Request("https://example.test", { method: "POST", headers: { "x-file-name": "support.txt" }, body: "x" })), {
+      status: 503, message: "Evidence uploads are busy. Try again shortly.",
+    });
+    assert.equal(cancel.mock.callCount(), 1);
+    assert.equal(fixture.rows.size, 0);
+    assert.equal(fixture.deleted.length, 1);
+    assert.deepEqual(fixture.writes, []);
   });
 });

@@ -250,7 +250,13 @@ async function checkAPI(path, token, expected, data) {
   return response;
 }
 
-async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside) {
+async function expectUploadBusy(upload, label) {
+  const response = await upload;
+  assert.equal(response.status, 503, label);
+  assert.match((await response.json()).error, /evidence uploads are busy.*try again/i, label);
+}
+
+async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside, outsiderToken) {
   const { rows: [source] } = await pool.query("select workspace_id,owner_id from tasks where id=$1", [task]);
   const { rows: [other] } = await pool.query("select uid from members where workspace_id=$1 and email=$2", [source.workspace_id, recipient.other]);
   const { rows: [isolated] } = await pool.query("select workspace_id from members where uid=$1", [outside.uid]);
@@ -285,28 +291,39 @@ async function verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, out
     from inventory cross join lateral generate_series(1,case when position=100 then 9 else 10 end) n`,
   [source.workspace_id, first, source.owner_id, fullObjectSize, remainingBytes % (objectLimit - 1)]);
 
-  const upload = (index, token) => fetch(origin + "/api/close/tasks/" + uploadTasks[index].id + "/evidence", {
+  const upload = (index, token, timeout = 20_000) => fetch(origin + "/api/close/tasks/" + uploadTasks[index].id + "/evidence", {
     method: "POST", headers: { authorization: "Bearer " + token, "x-file-name": "Capacity fixture.csv" },
-    body: storageBytes, signal: AbortSignal.timeout(20_000),
+    body: storageBytes, signal: AbortSignal.timeout(timeout),
   });
   try {
     const starts = providers.uploadStarts.length;
-    const paused = providers.pauseNextUpload();
+    const paused = providers.pauseNextUpload("session");
     const inProgress = upload(0, preparerToken);
-    let accepted;
+    let accepted, pending;
     try {
-      const firstWrite = await Promise.race([paused.started, inProgress]);
-      assert.ok(firstWrite.name?.startsWith("evidence/" + source.workspace_id + "/"));
-      const denied = await upload(1, otherToken);
-      assert.equal(denied.status, 409);
-      assert.match(await denied.text(), /workspace has reached its evidence storage limit/i);
-      assert.equal(providers.uploadStarts.length, starts + 1, "The full workspace starts no second provider session");
+      pending = await Promise.race([paused.started, inProgress]);
+      assert.ok(pending.name?.startsWith("evidence/" + source.workspace_id + "/"));
+      const dashboard = () => fetch(origin + "/api/close/dashboard", {
+        headers: { authorization: "Bearer " + outsiderToken }, signal: AbortSignal.timeout(4_000),
+      });
+      await Promise.all([
+        expectUploadBusy(upload(0, preparerToken, 4_000), "Same-period admission"),
+        expectUploadBusy(upload(1, otherToken, 4_000), "Same-workspace admission"),
+        dashboard().then(response => assert.equal(response.status, 200, "An independent workspace dashboard remains responsive")),
+      ]);
+      assert.equal(providers.uploadStarts.length, starts + 1, "Contention starts no second provider session");
       assert.equal((await upload(2, isolatedToken)).status, 201, "An independent workspace can still upload");
     } finally {
       paused.resume();
       accepted = await inProgress;
     }
     assert.equal(accepted.status, 201);
+    await paused.finished;
+    assert.deepEqual(providers.objects.get(pending.name), storageBytes);
+    const denied = await upload(1, otherToken);
+    assert.equal(denied.status, 409);
+    assert.match(await denied.text(), /workspace has reached its evidence storage limit/i);
+    assert.equal(providers.uploadStarts.length, starts + 2, "The full workspace starts no further provider session");
     const { rows: [usage] } = await pool.query(`select count(*)::int as files, sum(e.size)::int as bytes
       from evidence e join tasks t on t.id=e.task_id where t.workspace_id=$1`, [source.workspace_id]);
     assert.deepEqual(usage, { files: objectLimit, bytes: bytesLimit });
@@ -559,10 +576,12 @@ try {
   await activate(preparer, "Clear blocker");
   const taskPath = "tasks/" + task;
   const delayed = providers.pauseNextUpload();
-  const failedUpload = fetch(origin + "/api/close/" + taskPath + "/evidence", {
+  const uploadFixture = timeout => fetch(origin + "/api/close/" + taskPath + "/evidence", {
     method: "POST", headers: { authorization: "Bearer " + preparerToken, "x-file-name": "Interrupted.csv" },
-    body: storageBytes, signal: AbortSignal.timeout(30_000),
+    body: storageBytes, signal: AbortSignal.timeout(timeout),
   });
+  const uploadStarts = providers.uploadStarts.length;
+  const failedUpload = uploadFixture(30_000);
   let pendingObject;
   try {
     const pending = await Promise.race([delayed.started, failedUpload]);
@@ -572,6 +591,8 @@ try {
     const reservation = () => pool.query("select upload_session from evidence where id=$1", [pendingId]);
     const outstanding = await reservation();
     assert.equal(outstanding.rowCount, 1, "The outstanding provider write still reserves quota");
+    await expectUploadBusy(uploadFixture(4_000), "Same-period admission during finalization");
+    assert.equal(providers.uploadStarts.length, uploadStarts + 1, "A busy period starts no second provider session");
     pending.interrupt();
     assert.equal((await failedUpload).status, 503);
     assert.ok(pending.isCanceled(), `Storage received the cancellation for ${new URL(outstanding.rows[0].upload_session).pathname}`);
@@ -581,7 +602,7 @@ try {
   }
   await delayed.finished;
   assert.equal(providers.objects.has(pendingObject), false);
-  await verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside);
+  await verifyWorkspaceEvidenceLimit(task, preparerToken, otherToken, outside, outsiderToken);
 
   await uploadEvidence(preparer, "Cash support.csv", storageBytes, activate);
 
